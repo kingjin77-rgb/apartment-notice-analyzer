@@ -1,0 +1,12 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "sunlight",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-X", "utf8", "-m", "uvicorn", "api.main:app", "--port", "8080", "--host", "127.0.0.1", "--app-dir", "D:/DDownloads/sunlight_analyzer"],
+      "port": 8080,
+      "url": "http://localhost:8080"
+    }
+  ]
+}
