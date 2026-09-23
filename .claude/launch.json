@@ -4,8 +4,16 @@
     {
       "name": "jl-homepage",
       "runtimeExecutable": "python",
-      "runtimeArgs": ["-m", "http.server", "5180", "--directory", "jl-homepage"],
-      "port": 5180
+      "runtimeArgs": ["-m", "http.server", "5180", "--directory", "D:/DDownloads/jl-lawfirm-homepage"],
+      "port": 5180,
+      "autoPort": false
+    },
+    {
+      "name": "apt-friend",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "http.server", "5190", "--directory", "D:/DDownloads/apt-friend"],
+      "port": 5190,
+      "autoPort": false
     }
   ]
 }
