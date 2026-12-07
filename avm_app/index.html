@@ -325,6 +325,7 @@ table.mini{width:100%;border-collapse:collapse;font-size:12.5px}
 
 <script src="keys.js"></script>
 <script src="time_index.js?v=20261117"></script>
+<script src="rent_index.js?v=20261207"></script>
 <script src="data.js?v=20260811e"></script>
 <script>
 const _K = window.AVM_KEYS || {};
@@ -1156,6 +1157,20 @@ function timeAdj(c){
   const x = typeof TIME_INDEX!=="undefined" && TIME_INDEX.r[regKey(c.addr)];
   return x ? {t:x[0], region:x[1].replace(/>/g," › "), deal:x[2], base:x[3]} : null;
 }
+/* 전세 교차검증 — rent_index.js(pipeline/24_rent_index.py). 이 단지 자체의 전세 실거래를
+   지역 전세가율로 나눠 매매가로 환산한다. 주방식 가액은 건드리지 않는 합리성 검토용.
+   공공임대(lh)는 보증금이 규제가격이라 대상에서 뺀다. lotKey는 24번 lot()과 같은 규칙. */
+function rentCheck(c,area,bi,r){
+  if(typeof RENT_INDEX==="undefined" || c.lh || !r || r.na) return null;
+  const t=(c.addr||"").trim().split(/\s+/); if(t.length<3) return null;
+  const rk=regKey(c.addr), j=RENT_INDEX.c[`${rk}|${t[t.length-2]}|${t[t.length-1]}`], g=RENT_INDEX.g[rk];
+  if(!j||!g) return null;
+  const k=(r.t||1)*c.fadj[bi]*area*(1-r.wear), ju=j[0]*1e4;
+  const v=x=>Math.round(ju/x*k/1e6)*1e6;
+  const mid=v(g[0]);
+  return {ju, n:j[1], ratio:g[0], gn:g[1], q1:g[2], q3:g[3], mid, lo:v(g[3]), hi:v(g[2]), gap:(r.mid-mid)/mid, region:rk,
+          own: c.hasT&&c.unit ? ju/c.unit : null};   // 자체 매매 실거래가 있으면 이 단지의 실제 전세가율
+}
 function ymDot(s){ return s ? `${s.slice(0,4)}.${s.slice(4,6)}` : ""; }  // 선언형: LOGS가 먼저 호출
 function cell(c,area,bi,purp,opt){
   purp = purp || "분양전환"; opt = opt || {ryears:0};
@@ -1473,10 +1488,49 @@ function detail(area,bi,purp,ltv){
       <div class="why"><div class="why-h"><span class="n">5</span>시산가액 조정 — 감칙 제12조②</div>
         <div class="why-b">본건은 구분소유 부동산으로 감칙 제16조가 거래사례비교법을 주방식으로
           정하고 있고, 이 앱은 <b>주방식 단일 적용</b>이다.
-          <div style="font-size:12.5px;color:var(--gray-700);margin-top:5px">
-            원가법·수익환원법에 의한 합리성 검토는 <b>수행하지 않았다.</b> 재조달원가·건축비,
-            전세보증금·환원이율, 공시가격 자료가 이 앱에 연동되어 있지 않아 산출 근거가 없기
-            때문이다. 이 항목이 필요한 건은 해당 자료를 확보해 별도로 검토하여야 한다.</div>
+          ${(()=>{
+            const x=rentCheck(c,area,bi,r);
+            if(!x) return `<div style="font-size:12.5px;color:var(--gray-700);margin-top:5px">
+              ${c.lh?`전세 실거래에 의한 합리성 검토는 <b>적용하지 않았다.</b> 공공임대 단지의 임대보증금은
+                규제가격이어서 시세를 반영하지 못한다.`
+               :`전세 실거래에 의한 합리성 검토는 <b>수행하지 못했다.</b> 수집기간 중 이 단지의 신규 전세계약이
+                3건 미만이거나, 해당 지역에서 전세가율을 낼 표본 단지가 10곳에 미치지 못한다.`}
+              원가법·수익환원법 검토도 재조달원가·환원이율 자료가 없어 수행하지 않았다.</div>`;
+            const pc=v=>(v*100).toFixed(1)+"%";
+            const head=`<tr><td>이 단지 전세 ㎡단가</td><td>${Math.round(x.ju/1e4).toLocaleString()}만원/㎡ (신규 전세계약 ${x.n}건 중위, 갱신·월세 제외)</td></tr>
+              <tr><td>${x.region} 전세가율</td><td>${pc(x.ratio)} (실거래 보유 ${x.gn}개 단지 중위, 10~90% 구간 ${pc(x.q1)}~${pc(x.q3)})</td></tr>`;
+            const tail=`원가법·수익환원법 검토는 재조달원가·환원이율 자료가 없어 수행하지 않았다.</div>`;
+            // 자체 매매 실거래가 있는 단지: 매매가 환산은 불필요하다(자기 실거래가 더 강한 근거). 전세가율 위치만 밝힌다.
+            if(x.own!=null){
+              const pos = x.own<x.q1?"지역 하위 10% 구간보다 낮다. 매매가가 전세 수준에 비해 높게 형성된 단지다"
+                        : x.own>x.q3?"지역 상위 10% 구간보다 높다. 매매가가 전세 수준에 비해 낮게 형성된 단지다"
+                        : "지역 10~90% 구간 안에 있다";
+              return `<div style="margin-top:8px"><b>참고 — 이 단지의 전세가율</b></div>
+              <table class="mini" style="margin-top:6px"><tbody>${head}
+                <tr class="sum"><td>이 단지 전세가율</td><td><b>${pc(x.own)}</b> (전세 ㎡단가 ÷ 매매 ㎡단가 중위)</td></tr>
+              </tbody></table>
+              <div style="font-size:12.5px;color:var(--gray-700);margin-top:6px">
+                이 단지 전세가율은 ${pos}. 본건은 단지 자체의 매매 실거래로 가액을 산출하였으므로
+                전세가율은 가액에 반영하지 않았고, 단지의 수급 특성을 보여주는 참고 자료로 제시한다. ${tail}`;
+            }
+            const inRange = r.mid>=x.lo && r.mid<=x.hi;
+            return `<div style="margin-top:8px"><b>합리성 검토 — 이 단지 전세 실거래의 매매가 환산</b></div>
+            <table class="mini" style="margin-top:6px"><tbody>${head}
+              <tr><td>환산 매매가</td><td>${won(x.mid)} (범위 ${won(x.lo)} ~ ${won(x.hi)})</td></tr>
+              <tr class="sum"><td>주방식 가액과의 차이</td><td><b>${x.gap>=0?"+":""}${pc(x.gap)}</b> — ${inRange?"환산 범위 안":"환산 범위 밖"}</td></tr>
+            </tbody></table>
+            <div style="font-size:12.5px;color:var(--gray-700);margin-top:6px">
+              환산 매매가 = 전세 ㎡단가 ÷ 지역 전세가율 × 시점수정치 × 층별효용비율 × 전용면적${r.wear>0?" × (1 − 임대사용마모)":""}.
+              범위는 지역 전세가율의 10~90% 구간으로 환산한 값이다.
+              ${inRange?`주방식 가액 ${won(r.mid)}이 환산 범위 안에 있어 <b>비준가액의 합리성이 인정된다.</b>`
+               :x.gap<0?`주방식 가액 ${won(r.mid)}이 환산 범위보다 낮다. <b>인근 사례 단지가 본건보다 열위일 가능성이 있고,
+                         실제 감정에서는 이보다 높은 가액이 나올 수 있다.</b>`
+                       :`주방식 가액 ${won(r.mid)}이 환산 범위보다 높다. <b>인근 사례 단지가 본건보다 우위일 가능성이 있고,
+                         실제 감정에서는 이보다 낮은 가액이 나올 수 있다.</b>`}
+              이 환산은 감칙이 정한 평가방식이 아닌 참고 검증이며, 결정가액은 주방식 가액을 유지한다.
+              실거래 보유 ${RENT_INDEX.nbt.toLocaleString()}개 단지에 같은 환산을 적용했을 때 실제 매매단가와의 오차 중위값은 ${RENT_INDEX.mdape}%였다.
+              ${tail}`;
+          })()}
         </div></div>
 
       ${isConv&&opt.lease==="10년분납"?(()=>{
