@@ -92,6 +92,11 @@ data = json.loads(m.group(2))
 targets = [c for c in data if not c.get("hasT") and c.get("addr")
            and c.get("areaSrc") not in ("vworld", "bldrgst", "bldrgst_live")]
 P(f"대상(거래0건·미보정) {len(targets)}건")
+# --fetch-only: 조회만 하고 data.js는 안 건드린다(며칠 걸리는 조회를 세션과 분리해 돌릴 때).
+# --apply-only: 조회 없이 체크포인트 성공분만 data.js에 반영. 세션이 끊길 때마다 조회 성공분이
+#               반영되지 못하고 쌓이기만 해서(929건 성공, 반영 174건) 둘을 분리했다.
+APPLY_ONLY, FETCH_ONLY = "--apply-only" in sys.argv, "--fetch-only" in sys.argv
+if APPLY_ONLY: targets = []
 
 done = {}
 if os.path.exists(CKPT):
@@ -199,7 +204,7 @@ def work(c):
 
 with ThreadPoolExecutor(max_workers=1) as ex:   # 레이트리미터가 직렬화하므로 1개로 충분   # 6이면 건축HUB가 자주 끊긴다
     for i, _ in enumerate(ex.map(work, targets)):
-        if (i + 1) % 200 == 0:
+        if (i + 1) % 20 == 0:   # 200이면 대단지 구간에서 저장 간격이 몇 시간이라 중단 시 손실이 크다
             with _lk:
                 snap = dict(done)
             json.dump(snap, io.open(CKPT, "w", encoding="utf-8"), ensure_ascii=False)
@@ -207,15 +212,25 @@ with ThreadPoolExecutor(max_workers=1) as ex:   # 레이트리미터가 직렬�
             if errs:
                 P(f"     오류 상위: {dict(collections.Counter(errs).most_common(3))}")
 
-json.dump(done, io.open(CKPT, "w", encoding="utf-8"), ensure_ascii=False)
+if not APPLY_ONLY:   # 반영 전용 실행이 동시에 도는 조회 프로세스의 더 새 체크포인트를 덮어쓰지 않게
+    json.dump(done, io.open(CKPT, "w", encoding="utf-8"), ensure_ascii=False)
 P(f"\n조회 완료: {dict(stat)}")
+if FETCH_ONLY:
+    print("DONE fetch-only", dict(stat)); sys.exit(0)
 
 applied = 0
 for c in data:
     if c.get("hasT"): continue
     r = done.get(KEY(c))
-    if not r: continue
-    c["areas"] = [{"a": a["a"], "n": 0, "u": c.get("unit", 0)} for a in r["areas"]]
+    if not r:
+        # 예전 형식으로 반영된 단지도 같은 면적 한계로 정리(남수원현대 1.99㎡ 등)
+        c["areas"] = [a for a in c.get("areas") or [] if 12 <= a["a"] <= 300] or c.get("areas")
+        continue
+    # 대장 잡음 제거: 창고·지분조각(0.05~7㎡)과 관리동·상가 오분류(738㎡, 1,573㎡)가 전유 1건씩 섞여 있다.
+    # 12~300㎡이면서 전체의 0.5% 이상(최소 2세대)인 평형만 채택. 천호금호 27.61㎡×232세대 같은 소형은 유지.
+    ok = [a for a in r["areas"] if 12 <= a["a"] <= 300 and a["n"] >= max(2, 0.005 * r["n"])]
+    if not ok: continue
+    c["areas"] = [{"a": a["a"], "n": 0, "u": c.get("unit", 0)} for a in ok]
     c["areaSrc"] = "bldrgst"
     c["areaN"] = r["n"]
     c["areaOk"] = 1

@@ -326,7 +326,7 @@ table.mini{width:100%;border-collapse:collapse;font-size:12.5px}
 <script src="keys.js"></script>
 <script src="time_index.js?v=20261117"></script>
 <script src="rent_index.js?v=20261207"></script>
-<script src="data.js?v=20260811e"></script>
+<script src="data.js?v=20261207"></script>
 <script>
 const _K = window.AVM_KEYS || {};
 const KAKAO_KEY = _K.KAKAO_JS || "6dd941689e3c39956d9ba809f127c947";
@@ -858,7 +858,8 @@ async function liveAppraise(c, onProg){
     if(!verify.ok && diff > 0.5)
       throw new Error(`대장 주거 전유 ${areas.length}세대가 K-APT ${c.units}세대와 크게 어긋남 — 채택 보류`);
   }
-  const res = {bcode, areas:clusterAreas(areas).slice(0,6), units:areas.length,
+  const res = {bcode, // 대장 잡음 제거(22번 배치와 같은 기준): 12~300㎡이면서 전체의 0.5% 이상(최소 2세대)인 평형만
+    areas:clusterAreas(areas).filter(x=>x.a>=12&&x.a<=300&&x.n>=Math.max(2,0.005*areas.length)).slice(0,6), units:areas.length,
                dongs:new Set(housing.map(x=>x.dongNm).filter(Boolean)).size,
                mix, verify};
   LIVE[key] = res;
@@ -903,7 +904,8 @@ function pick(id){
   renderComplex(); document.querySelector(".panel").scrollTop=0;
   // 거래0건 단지는 평형이 인근 차용이라 오차의 주원인이다. 클릭하는 순간
   // 자동으로 공부 조회를 걸어 실측으로 바꾼다(실패해도 화면은 그대로 유지).
-  if(!cur.hasT && cur.areaSrc!=="vworld" && cur.areaSrc!=="bldrgst_live" && DATA_GO_KR){
+  // 배치(22번)로 이미 대장 실측이 반영된 단지("bldrgst")는 다시 조회하지 않는다 — 같은 자료라 한도만 쓴다
+  if(!cur.hasT && !["vworld","bldrgst","bldrgst_live"].includes(cur.areaSrc) && DATA_GO_KR){
     const btn=document.getElementById("liveAppBtn");
     if(btn) runLiveAppraise(btn);
   }
