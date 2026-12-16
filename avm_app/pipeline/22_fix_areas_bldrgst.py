@@ -60,19 +60,28 @@ HUB = "https://apis.data.go.kr/1613000/BldRgstHubService/getBrExposPubuseAreaInf
 _RATE_LK = threading.Lock()
 _last_call = [0.0]
 MIN_GAP = 0.45   # 실측 안전값(0.5s는 8/8 성공, 1.0s 간격도 앞선 부하가 안 식으면 실패)
+QUOTA_LEFT = [None]   # 응답 헤더 X-RateLimit-Remaining(일일 10,000건 중 잔여). 0이면 진짜 한도 소진
 def rate_limited_get(url, params, timeout):
-    for attempt in range(3):   # 6->3: 페이지당 최대 대기를 줄여 한 단지에 발이 묶이는 걸 막는다
+    # 12.16 실측: 실패의 대부분은 한도가 아니라 서버 일시오류(503 SERVICETIMEOUT_ERROR, 본문이
+    # {"OpenAPI_ServiceResponse":…}라 KeyError('response')로 보였다)였다. 재시도 없이 실패 처리해
+    # 280단지 중 212단지를 헛보냈다. 일시오류는 쉬었다 재시도하고, 한도는 헤더로 판정한다.
+    for attempt in range(5):
         with _RATE_LK:
             wait = MIN_GAP - (time.time() - _last_call[0])
             if wait > 0:
                 time.sleep(wait)
             _last_call[0] = time.time()
-        r = requests.get(url, params=params, timeout=timeout)
-        if "LIMITED_NUMBER_OF_SERVICE_REQUESTS" in r.text[:300]:
-            time.sleep(1.2 * (attempt + 1))   # 초당한도 초과 — 점점 길게 쉬고 재시도
-            continue
-        return r
-    raise RuntimeError("초당 요청한도 재시도 초과")
+        try:
+            r = requests.get(url, params=params, timeout=timeout)
+        except requests.RequestException:
+            time.sleep(2.0 * (attempt + 1)); continue
+        left = r.headers.get("X-RateLimit-Remaining", "")
+        if left.isdigit(): QUOTA_LEFT[0] = int(left)
+        if '"response"' in r.text[:200]:
+            return r
+        if QUOTA_LEFT[0] == 0: break
+        time.sleep(1.5 * (attempt + 1))   # 초당한도·서버 일시오류 — 점점 길게 쉬고 재시도
+    raise RuntimeError("일일한도 소진" if QUOTA_LEFT[0] == 0 else "서버 오류 재시도 초과")
 HOUSING = re.compile(r"^(아파트|공동주택|연립주택|다세대주택|도시형생활주택)")
 JIBUN = re.compile(r"(\d+)(?:-(\d+))?\s*$")
 
@@ -131,9 +140,11 @@ errs = collections.Counter()
 STREAK = [0]   # 연속 한도오류 수. 일일한도 소진 뒤엔 남은 수천 건을 헛돌며 실패 처리하므로 멈춘다(11.09 실행: 5,000건 낭비)
 def work(c):
     k = KEY(c)
-    if STREAK[0] >= 30:
+    if STREAK[0] >= 30 or QUOTA_LEFT[0] == 0:
         return
     if done.get(k) is not None:
+        # None = 일시 실패(API·한도) → 재시도. False = 대장을 받아봤지만 쓸 실측이 없음(확정) → 스킵.
+        # 확정 실패까지 None이면 매일 처음부터 다시 조회해 한도를 헛쓴다.
         # 성공(None이 아닌 값)만 캐시로 스킵한다. 실패는 done[k]=None으로 기록되는데,
         # 이걸 "처리 완료"로 오판해 재시도를 막으면 안 된다 — 실제로 첫 실행에서
         # API 순간부하로 11,591건이 KeyError('response')로 실패했는데, 원인이 풀린
@@ -179,7 +190,7 @@ def work(c):
         return
     STREAK[0] = 0
     if not rows:
-        with _lk: done[k]=None; stat["대장자료없음"]+=1
+        with _lk: done[k]=False; stat["대장자료없음"]+=1
         return
 
     expos = [x for x in rows if "전유" in str(x.get("exposPubuseGbCdNm") or "")]
@@ -187,13 +198,13 @@ def work(c):
     housing = [x for x in expos if HOUSING.match(str(x.get("mainPurpsCdNm") or "").strip())]
     areas = [float(x["area"]) for x in housing if x.get("area") and float(x["area"]) > 0]
     if len(areas) < 5:
-        with _lk: done[k]=None; stat["주거전유부족"]+=1
+        with _lk: done[k]=False; stat["주거전유부족"]+=1
         return
 
     if c.get("units"):
         diff = abs(len(areas) - c["units"]) / c["units"]
         if diff > 0.5:
-            with _lk: done[k]=None; stat["K-APT세대수불일치"]+=1
+            with _lk: done[k]=False; stat["K-APT세대수불일치"]+=1
             return
         stat["검증일치" if diff <= 0.05 else "검증경고"] += 1
 
@@ -208,7 +219,9 @@ with ThreadPoolExecutor(max_workers=1) as ex:   # 레이트리미터가 직렬�
             with _lk:
                 snap = dict(done)
             json.dump(snap, io.open(CKPT, "w", encoding="utf-8"), ensure_ascii=False)
-            P(f"  진행 {i+1}/{len(targets)}  {dict(stat)}")
+            P(f"  진행 {i+1}/{len(targets)}  오늘 잔여한도 {QUOTA_LEFT[0]}  {dict(stat)}")
+            if QUOTA_LEFT[0] == 0:
+                P("  !! 일일한도(10,000건) 소진 — 내일 다시 실행하면 이어서 받는다"); break
             if errs:
                 P(f"     오류 상위: {dict(collections.Counter(errs).most_common(3))}")
 

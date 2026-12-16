@@ -26,7 +26,9 @@ _REPO = os.path.dirname(_APP)
 SC = os.path.join(_HERE, "data")
 V = {}
 for p in (os.path.join(_REPO, "apartment_notice_analyzer", ".env"),
-          r"D:\DDownloads\apartment_notice_analyzer\apartment_notice_analyzer\.env"):
+          # 워크트리(<본체>/.claude/worktrees/<이름>)에서 본체 리포의 .env
+          os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(_REPO))),
+                       "apartment_notice_analyzer", ".env")):
     if os.path.exists(p):
         V = dotenv_values(p)
         if V.get("MOLIT_API_KEY"): break
@@ -51,16 +53,19 @@ class Quota(Exception): pass
 def fetch_month(code, ym):
     rows, page = [], 1
     while True:
-        for attempt in range(3):
+        for attempt in range(6):
             r = requests.get(U, params={"serviceKey": KEY, "LAWD_CD": code, "DEAL_YMD": ym,
                                         "numOfRows": "999", "pageNo": str(page)}, timeout=30)
-            if "LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS" in r.text[:400] or r.status_code == 429:
+            if "LIMITED_NUMBER_OF_SERVICE_REQUESTS_EXCEEDS" in r.text[:400]:
                 raise Quota()
             rc = re.search(r"<resultCode>(\d+)</resultCode>", r.text)
             if r.status_code == 200 and rc and int(rc.group(1)) == 0:   # "000"/"00"/"0" 모두 성공
                 break
-            time.sleep(1.0 * (attempt + 1))
+            # 429는 대개 초당 제한이다(12.16: 일일한도로 오판해 3개 시군구만 받고 멈췄다).
+            # 쉬었다 재시도하고, 끝까지 429일 때만 일일한도로 본다.
+            time.sleep(2.0 * (attempt + 1))
         else:
+            if r.status_code == 429: raise Quota()
             raise RuntimeError(f"{code} {ym} p{page} 실패")
         items = re.findall(r"<item>(.*?)</item>", r.text, re.S)
         for it in items:
@@ -106,13 +111,13 @@ def work(code):
             out[k] = [round(statistics.median(us)), len(us), nm[k]]
     with _lk:
         done[code] = out
-        if len(done) % 10 == 0:
+        if len(done) % 5 == 0:
             json.dump(dict(done), io.open(CKPT, "w", encoding="utf-8"), ensure_ascii=False)
             P(f"  수집 {len(done)}/{len(CODES)}  {code} 전세필지 {len(out)}  {dict(stat)}")
 
 if "--index-only" not in sys.argv:
     P(f"시군구 {len(CODES)} · 기수집 {len(done)}")
-    with ThreadPoolExecutor(max_workers=4) as ex:
+    with ThreadPoolExecutor(max_workers=2) as ex:   # 4면 초당 제한(429)에 걸린다
         list(ex.map(work, CODES))
     json.dump(done, io.open(CKPT, "w", encoding="utf-8"), ensure_ascii=False)
     P(f"수집 {len(done)}/{len(CODES)}" + ("  — 일일한도 소진, 내일 재실행하면 이어서 받는다" if QUOTA[0] else ""))
@@ -186,9 +191,53 @@ if G:
     P(f"지역 전세가율 min/med/max {gv[0]} {statistics.median(gv)} {gv[-1]}")
     assert 0.2 < gv[0] and gv[-1] < 1.0, "비정상 전세가율"
 
+# ---------- C) 인근 전세가율 — 거래0건 단지의 전세환산(시산가액 조정)용 ----------
+# 26번 실측: 본건 전세단가 ÷ '유사도 순 인근 단지들의 전세가율 중위'는 지역(시군구) 전세가율로
+# 나누는 것보다 훨씬 정확하다(MdAPE 6.45% vs 8.36%, 비준 단독 9.10%). 전세가율은 입지·연식에
+# 따라 달라지기 때문이다. 선정 규칙은 15번 비준과 같다(2km, 거리 + 연식차/10 + 면적차).
+import math
+bt_f = os.path.join(SC, "backtest_blend.json")
+BT = json.load(io.open(bt_f, encoding="utf-8")) if os.path.exists(bt_f) else None
+L = {}
+if BT:
+    yr_of = lambda c: int(c["yr"]) if str(c.get("yr", "")).isdigit() else None
+    area_of = lambda c: statistics.median([a["a"] for a in c["areas"]]) if c.get("areas") else None
+    def hav(a1, o1, a2, o2):
+        p = math.radians
+        x = math.sin(p(a2 - a1) / 2) ** 2 + math.cos(p(a1)) * math.cos(p(a2)) * math.sin(p(o2 - o1) / 2) ** 2
+        return 2 * 6371000.0 * math.asin(math.sqrt(x))
+    GRID = 0.01
+    grid = collections.defaultdict(list)
+    for rs in ratios.values():
+        for r, a in rs:
+            if a.get("lat") and yr_of(a): grid[(int(a["lat"] / GRID), int(a["lng"] / GRID))].append((r, a))
+    for c in data:
+        if c.get("hasT") or c.get("lh") or not c.get("lat") or not jeonse(c): continue
+        key = f"{reg_key(c['addr'])}|{lot(c['addr'])}"
+        if key in L: continue
+        gi, gj, ty, ta = int(c["lat"] / GRID), int(c["lng"] / GRID), yr_of(c), area_of(c)
+        cand = []
+        for di in range(-3, 4):
+            for dj in range(-3, 4):
+                for r, a in grid.get((gi + di, gj + dj), ()):
+                    d = hav(c["lat"], c["lng"], a["lat"], a["lng"])
+                    if d > 2000: continue
+                    s = d / 1000.0
+                    if ty:
+                        dy = abs(yr_of(a) - ty); s += dy / 10.0 + (2.0 if dy > 20 else 0)
+                    aa = area_of(a)
+                    if ta and aa: s += 0.5 * abs(aa - ta) / max(ta, 1)
+                    cand.append((s, round(d), r, a["nm"]))
+        cand.sort()
+        top = cand[:BT["k"]]
+        if len(top) >= 4:      # 3개 이하는 26번에서 오차가 비준보다 나빴다 — 환산하지 않는다
+            L[key] = [round(statistics.median(r for _, _, r, _ in top), 4),
+                      [[nm, d, round(r, 3)] for _, d, r, nm in top]]
+    P(f"인근 전세가율 산출 단지(거래0건) {len(L)}")
+
 meta = {"win": f"{YMS[0]}~{YMS[-1]}", "mdape": round(mdape, 2), "nbt": len(apes),
         "src": "국토교통부 아파트 전월세 실거래가 자료 (순수 전세, 갱신계약 제외)"}
 io.open(os.path.join(_APP, "rent_index.js"), "w", encoding="utf-8").write(
     "// 24_rent_index.py 생성 — 수정 금지\nconst RENT_INDEX=" +
-    json.dumps({**meta, "g": G, "c": idx}, ensure_ascii=False, separators=(",", ":")) + ";\n")
+    json.dumps({**meta, "bt": BT, "g": G, "c": idx, "l": L}, ensure_ascii=False, separators=(",", ":")) + ";\n")
 P("rent_index.js 저장")

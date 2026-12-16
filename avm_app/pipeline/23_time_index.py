@@ -25,7 +25,9 @@ from modules.price_index import PriceIndexClient, STATBL
 
 V = {}
 for p in (os.path.join(_REPO, "apartment_notice_analyzer", ".env"),
-          r"D:\DDownloads\apartment_notice_analyzer\apartment_notice_analyzer\.env"):
+          # 워크트리(<본체>/.claude/worktrees/<이름>)에서 본체 리포의 .env
+          os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(_REPO))),
+                       "apartment_notice_analyzer", ".env")):
     if os.path.exists(p):
         V = dotenv_values(p)
         if V.get("REB_RONE_API_KEY"): break

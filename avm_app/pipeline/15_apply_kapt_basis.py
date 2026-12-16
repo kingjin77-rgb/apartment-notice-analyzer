@@ -267,6 +267,10 @@ for c in targets:
     # 가까운 사례가 실제로 더 잘 맞는다는 뜻이고 감정평가 실무 감각과도 맞는다.
     wts = [1.0 / max(d, 50) ** 2 for d, _ in top]
     c["unit"] = round(sum(v * w for v, w in zip(adj, wts)) / sum(wts))
+    # 평형별 단가도 같이 갱신한다. 빠뜨리면 areas[].u에 옛 추정치가 남아 앱이 그 값을 쓴다
+    # (2026-12-16 발견: 8,466개 단지, 최대 3배 과대·과소).
+    for a in c.get("areas") or []:
+        a["u"] = c["unit"]
 
     c["comps"] = [{"nm": a["nm"], "d": round(d), "yr": a["yr"], "n": a["n"],
                    "unit": a["unit"], "adj": round(u)}
