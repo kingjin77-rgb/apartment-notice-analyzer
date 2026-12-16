@@ -100,6 +100,10 @@ m = re.search(r"(const COMPLEX_DATA = )(\[.*\])(;)", txt, re.S)
 data = json.loads(m.group(2))
 targets = [c for c in data if not c.get("hasT") and c.get("addr")
            and c.get("areaSrc") not in ("vworld", "bldrgst", "bldrgst_live")]
+# 소단지부터 받는다. 대장은 세대당 여러 행이라 대단지 1곳이 80회 이상 호출을 쓴다(월계주공1단지 81회).
+# 일일 10,000건 한도에서 순서만 바꿔도 하루에 실측되는 단지 수가 몇 배로 는다. 대단지는 앱에서
+# 단지를 열 때 실시간 조회(runLiveAppraise)가 따로 받는다.
+targets.sort(key=lambda c: c.get("units") or 10**6)
 P(f"대상(거래0건·미보정) {len(targets)}건")
 # --fetch-only: 조회만 하고 data.js는 안 건드린다(며칠 걸리는 조회를 세션과 분리해 돌릴 때).
 # --apply-only: 조회 없이 체크포인트 성공분만 data.js에 반영. 세션이 끊길 때마다 조회 성공분이

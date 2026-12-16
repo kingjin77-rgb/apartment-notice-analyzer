@@ -326,14 +326,20 @@ table.mini{width:100%;border-collapse:collapse;font-size:12.5px}
 
 <script src="keys.js"></script>
 <script src="time_index.js?v=20261216"></script>
-<script src="rent_index.js?v=20261216"></script>
-<script src="data.js?v=20261207"></script>
+<script src="rent_index.js?v=20261216b"></script>
+<script src="presale_index.js?v=20261216b"></script>
+<script src="data.js?v=20261216"></script>
 <script>
 const _K = window.AVM_KEYS || {};
 const KAKAO_KEY = _K.KAKAO_JS || "6dd941689e3c39956d9ba809f127c947";
 let map=null, ovs=[], selNm=null, filter="all", cur=null;
 // hasT=1 : 자체 실거래 보유 / hasT=0 : 거래 0건 -> 인근 유사단지 비준
 const C=COMPLEX_DATA.map((c,i)=>({...c, id:"x"+i, rare:!c.hasT||c.n<20}));
+// 입주 전 단지는 건축물대장이 없다. 이 단지 분양권 전매로 거래된 평형이 유일한 실측이므로 차용 평형을 대체한다
+if(typeof PRESALE_INDEX!=="undefined") for(const c of C){
+  const p=!c.hasT&&!c.lh&&!c.areaSrc&&PRESALE_INDEX.c[lotKey(c)];
+  if(p&&p[3]&&p[3].length){ c.areas=p[3].map(a=>({a:a[0],n:0,u:c.unit})); c.areaSrc="presale"; }
+}
 
 // 지역선택 — 주소 표준구조 "시/도 시/군/구 구/읍/면 ..."의 앞 두 토큰으로 계층 선택.
 // 전국 확장 시에도 이 구조는 동일하므로 그대로 동작한다.
@@ -930,7 +936,8 @@ const bandLabel = b => b ? `${b[0]}~${b[1]}층` : "해당 없음";
 /* 평형 출처를 정직하게 3분기한다. 지금까지 V-World 세대별 공시가격 실측과
    인근 단지에서 그대로 복사해온 값이 화면에서 같은 문구로 뭉뚱그려져 있었다. */
 function areaSrcLabel(c){
-  if(c.areaSrc==="bldrgst_live") return `<span style="font-weight:400;color:var(--pos);font-size:11px">— 건축물대장 실측${c.areaN?` ${c.areaN.toLocaleString()}세대`:""}</span>`;
+  if(c.areaSrc==="presale") return `<span style="font-weight:400;color:var(--pos);font-size:11px">— 분양권 전매로 거래된 평형</span>`;
+  if(c.areaSrc==="bldrgst_live"||c.areaSrc==="bldrgst") return `<span style="font-weight:400;color:var(--pos);font-size:11px">— 건축물대장 실측${c.areaN?` ${c.areaN.toLocaleString()}세대`:""}</span>`;
   if(c.areaSrc==="vworld") return `<span style="font-weight:400;color:var(--pos);font-size:11px">— 세대별 공시가격 실측${c.areaN?` ${c.areaN.toLocaleString()}세대`:""}</span>`;
   if(c.hasT) return `<span style="font-weight:400;color:var(--gray-500);font-size:11px">— 실거래로 확인된 평형</span>`;
   return `<span style="font-weight:400;color:var(--gold);font-size:11px">— 평형 미확정 (인근 단지 구성 차용)</span>`;
@@ -944,13 +951,21 @@ function gradeBlock(c){
   if(c.hasT) return `<div class="notice" style="margin-top:8px">
     본 산정은 <b>대상 단지 실거래 ${c.n}건</b>에 근거한다.
     ${c.areaSrc==="vworld"?"공급 평형은 세대별 공시가격으로 실측 확인하였다.":""}</div>`;
-  const mx=baseUnit(c).mix, e=mx?mx.bt.mix:9.4;
+  const mx=baseUnit(c).mix, e=mx?mx.bt.mix:9.4, pr=baseUnit(c).pre;
+  const aTxt=c.areaSrc==="presale"?"전용면적은 이 단지 분양권 전매로 실제 거래된 평형이다(거래되지 않은 평형은 빠져 있다)."
+            :c.areaSrc?"전용면적은 공부(건축물대장·공시가격)로 확인한 값이다."
+            :"전용면적은 인근 단지 구성에서 가져온 값으로 대상 단지 실측이 아니다.";
+  if(pr) return `<div class="notice" style="margin-top:8px">
+    <b style="color:var(--gold)">본 단지는 등기 후 매매 실거래가 0건이다.</b>
+    <b>이 단지 분양권 전매 실거래 ${pr.n}건</b>의 ㎡단가 중위값으로 산정하였고, 인근 단지 비준은 쓰지 않았다. ${aTxt}
+    <div style="margin-top:6px"><b>이 방식의 실측 오차는 중위 ${pr.P.mdape}%다.</b>
+      같은 기간에 분양권 전매와 매매가 모두 신고된 ${pr.P.nbt}개 단지에서 분양권 단가와 매매단가를 대조한 결과다.</div>
+    확정 감정가는 감정평가법인의 평가가 필요하다.</div>`;
   return `<div class="notice" style="margin-top:8px">
     <b style="color:var(--gold)">본 단지는 자체 매매 실거래가 0건이다.</b>
     반경 2km 내 인근 ${(c.comps||[]).length}개 단지(최근접 ${(c.comps&&c.comps[0]?c.comps[0].d:"—")}m)의
     ㎡단가로 비준${mx?`하고 <b>이 단지 전세 실거래 ${mx.jn}건</b>으로 조정`:""}한 <b>추정치</b>이며, 대상 단지에서 확인된 매매가 아니다.
-    ${c.areaSrc?"전용면적은 공부(건축물대장·공시가격)로 확인한 값이다."
-               :"전용면적 역시 인근 단지 구성에서 가져온 값으로 대상 단지 실측이 아니다."}
+    ${aTxt}
     <div style="margin-top:6px">
       <b>이 추정 방식의 실측 오차는 중위 ${e}%다.</b>
       실거래를 가진 단지 ${mx?mx.bt.n.toLocaleString():"3,000"}곳을 거래0건인 것처럼 가리고 같은 방식으로 맞춰본
@@ -998,7 +1013,7 @@ function renderComplex(){
        ${c.saleType?`<tr><th>공급유형</th><td>${c.saleType}<span style="color:var(--gray-500);font-size:11px"> (K-APT 공부상 구분)</span></td></tr>`:""}
        ${c.hasT?`${c.seq?`<tr><th>단지코드</th><td>${c.seq} <span style="color:var(--gray-500);font-size:11px">(국토부 aptSeq)</span></td></tr>`:""}
        <tr><th>유효거래</th><td><b>${c.n}건</b>${c.nRaw?` / 수집 ${c.nRaw}건`:""}${c.regRate!=null?` · 등기완료 ${(c.regRate*100).toFixed(0)}%`:""}</td></tr>`
-       :`<tr><th>자체 실거래</th><td><b style="color:var(--gold)">0건</b> — 인근 유사단지 비준 적용</td></tr>
+       :`<tr><th>자체 실거래</th><td><b style="color:var(--gold)">0건</b> — ${baseUnit(c).pre?`이 단지 분양권 전매 실거래 ${baseUnit(c).pre.n}건으로 산정`:"인근 유사단지 비준 적용"}</td></tr>
          <tr><th>비교사례</th><td>반경 3km 내 <b>${(c.comps||[]).length}개 단지</b></td></tr>`}
        ${g.level==="full"
          ?`<tr><th>㎡당 단가</th><td><b>${(c.unit/1e4).toFixed(1)}만원</b> (자체 실거래 중위값)</td></tr>`
@@ -1018,8 +1033,10 @@ function renderComplex(){
           <td>${(x.unit/1e4).toFixed(0)}만</td></tr>`).join("")}</tbody>
       </table>
       <div style="font-size:12.5px;color:var(--gray-700);margin-top:6px">
-        대상 단지에 거래가 없으므로 <b>위치적 유사성</b>이 인정되는 인근 단지 사례를 선정.
-        음영 3건의 ㎡단가 중위값을 기준단가로 채택하고, 지역·개별요인으로 보정한다.
+        ${baseUnit(c).pre?`본 단지는 <b>이 단지 분양권 전매 실거래 ${baseUnit(c).pre.n}건</b>이 있어 그 단가를 기준단가로 채택한다.
+        위 인근 단지 사례는 참고로만 제시한다.`
+        :`대상 단지에 거래가 없으므로 <b>위치적 유사성</b>이 인정되는 인근 단지 사례를 선정.
+        음영 3건의 ㎡단가 중위값을 기준단가로 채택하고, 지역·개별요인으로 보정한다.`}
       </div>
     </div>`:""}
 
@@ -1033,8 +1050,10 @@ function renderComplex(){
       </table>`:`<div style="font-size:12.5px;color:var(--gold)">공급 평형이 확정되지 않았습니다.</div>`}
       ${areaMixTable(c)}
       ${!c.hasT&&c.areaSrc!=="vworld"&&c.areaSrc!=="bldrgst_live"?`
-        <div style="font-size:11px;color:var(--gold);margin-top:6px">
-          ⚠ 위 전용면적은 <b>인근 단지 구성에서 가져온 값</b>이며 대상 단지 실측이 아니다.</div>
+        ${c.areaSrc==="presale"?`<div style="font-size:11px;color:var(--gray-700);margin-top:6px">
+          이 단지 분양권 전매로 2건 이상 거래된 평형이다. 거래가 없었던 평형은 빠져 있다.</div>`
+        :c.areaSrc?"":`<div style="font-size:11px;color:var(--gold);margin-top:6px">
+          ⚠ 위 전용면적은 <b>인근 단지 구성에서 가져온 값</b>이며 대상 단지 실측이 아니다.</div>`}
         <button id="liveAppBtn" class="btn ghost sm noprint" style="margin-top:6px"
           onclick="runLiveAppraise(this)">🏢 건축물대장으로 실제 평형 조회</button>
         <div id="liveAppBox" style="margin-top:5px"></div>`:""}
@@ -1135,7 +1154,8 @@ const LOGS=["국토부 실거래가 조회 (2025.09~2026.08)","계약해제·직
  "단지별 MAD 이상치 제거","공부상 공급유형·평형 검증",
  ...(typeof TIME_INDEX!=="undefined"?[`부동산원 아파트 매매가격지수 시점수정 (기준 ${ymDot(TIME_INDEX.base)})`]:[]),
  "층별효용비율 회귀 추정","거래사례비교법 비준가액 산출",
- ...(typeof RENT_INDEX!=="undefined"?["이 단지 전세 실거래 · 인근 전세가율 대조"]:[])];
+ ...(typeof RENT_INDEX!=="undefined"?["이 단지 전세 실거래 · 인근 전세가율 대조"]:[]),
+ ...(typeof PRESALE_INDEX!=="undefined"?["이 단지 분양권 전매 실거래 조회"]:[])];
 function run(){
   const purp=document.getElementById("s_purp").value, ltv=0;  // ltv: 대출섹션 폐지 후 남은 시그니처 호환용
   const opt = purp==="분양전환" ? {
@@ -1185,10 +1205,16 @@ function ymDot(s){ return s ? `${s.slice(0,4)}.${s.slice(4,6)}` : ""; }  // 선�
    거래 0건이지만 이 단지 전세 실거래와 인근 전세가율(RENT_INDEX.l)이 있으면 전세환산단가와
      기하평균으로 조정한다(감칙 제12조② 시산가액 조정). 가중·오차는 26번 홀드아웃 실측값
      (RENT_INDEX.bt)을 그대로 쓴다 — 비준 단독 9.10% → 조정 후 6.33%. 공공임대(lh)는 제외. */
+function lotKey(c){ const t=(c.addr||"").trim().split(/\s+/);   // 24·25번 색인 키와 같은 규칙
+  return t.length>=3 ? `${regKey(c.addr)}|${t[t.length-2]}|${t[t.length-1]}` : ""; }
 function baseUnit(c,rec){
   if(c.hasT) return {au:(rec&&rec.u)||c.unit};
-  const R=typeof RENT_INDEX!=="undefined"&&RENT_INDEX, t=(c.addr||"").trim().split(/\s+/);
-  const key=t.length>=3 ? `${regKey(c.addr)}|${t[t.length-2]}|${t[t.length-1]}` : "";
+  const R=typeof RENT_INDEX!=="undefined"&&RENT_INDEX, key=lotKey(c);
+  // 이 단지 분양권 전매 실거래는 본건 자체의 거래사례다 — 인근 비준·전세환산보다 앞선다
+  const P=typeof PRESALE_INDEX!=="undefined"&&PRESALE_INDEX, p=P&&!c.lh&&c.unit&&P.c[key];
+  // 그 평형이 3건 이상 거래됐으면 평형별 중위를, 아니면 단지 전체 중위를 쓴다(소형일수록 ㎡단가가 높다)
+  const pm=p&&rec&&(p[3]||[]).find(x=>Math.abs(x[0]-rec.a)<0.5&&x[2]);
+  if(p) return {au:(pm?pm[2]:p[0])*1e4, pre:{comp:c.unit,n:p[1],an:pm?pm[1]:0,nm:p[2],P}};
   const j=R&&R.bt&&!c.lh&&c.unit&&R.c[key], l=j&&R.l&&R.l[key];
   if(!l) return {au:c.unit};
   const ju=j[0]*1e4, uj=ju/l[0], w=R.bt.w;
@@ -1216,6 +1242,8 @@ function cell(c,area,bi,purp,opt){
     grade= near<=800&&k>=4?2:1;
     // 본건 전세로 조정한 경우: 실측 오차가 줄어든 비율만큼 변동폭을 줄이고 신뢰등급을 한 단계 올린다
     if(bu.mix){ band=Math.round(band*bu.mix.bt.mix/bu.mix.bt.comp*1000)/1000; grade+=1; }
+    // 본건 분양권 실거래: 20건 이상이면 실측 오차 중위를 변동폭으로, 그 미만은 자체 거래 3~19건 단지와 같게
+    if(bu.pre){ band=bu.pre.n>=20?Math.round(bu.pre.P.mdape*10)/1000:0.058; grade=bu.pre.n>=20?3:2; }
   }
   // 임대 사용 마모 — 분양전환 목적일 때만 적용. 실사용에 따른 실질 감가이므로
   // 입주민유리/상대유리 구분과 무관하게 mid/low/high 전체에 동일 적용한다.
@@ -1226,7 +1254,7 @@ function cell(c,area,bi,purp,opt){
   const favorable = dir<0?lo:(dir>0?hi:mid);
   const adverse   = dir<0?hi:(dir>0?lo:mid);
   return {est:mid,mid,lo,hi,band,grade,n,unit:au*t*f,t,ti,proxy:!c.hasT,wear,dir,favorable,adverse,
-          au, mix:bu.mix, unitComp:(bu.mix?bu.mix.comp:au)*t*f};   // unitComp: 전세 조정 전(비준만)의 적용단가
+          au, mix:bu.mix, pre:bu.pre, unitComp:((bu.mix||bu.pre||{}).comp||au)*t*f};   // unitComp: 전세 조정 전(비준만)의 적용단가
 }
 
 let LAST_OPT={ryears:0,lease:"10년",bcost:0,initPrice:0};
@@ -1331,6 +1359,7 @@ function detail(area,bi,purp,ltv){
     <div class="gradeline"><span class="gr">${'<i class="f"></i>'.repeat(r.grade)}${'<i></i>'.repeat(5-r.grade)}</span>
       <span><b>신뢰등급 ${["","매우낮음","낮음","보통","높음","매우높음"][r.grade]}</b>
       — ${c.hasT?`단지 유효거래 ${c.n}건, 해당 평형 ${r.n}건`
+        :r.pre?`<b>이 단지 분양권 전매 실거래 ${r.pre.n}건</b> · 등기 후 매매는 0건. 확정 감정가는 감정평가법인 평가 필요`
         :`<b style="color:var(--gold)">자체 거래 0건</b> · 인근 ${(c.comps||[]).length}개 단지 비준
           (최근접 ${c.comps&&c.comps[0]?c.comps[0].d:"—"}m)${r.mix?` + 본건 전세 실거래 ${r.mix.jn}건으로 조정`:""}. 확정 감정가는 감정평가법인 평가 필요`}</span></div>
 
@@ -1376,7 +1405,9 @@ function detail(area,bi,purp,ltv){
              제공하므로, 본 표는 <b>평형별 집계(거래건수·㎡단가 중위값)</b>로 제시한다.`
           : `<b style="color:var(--gold)">대상 단지에 거래사례가 없다.</b> 실무기준 [400-3.3.1.2] 제3호의
              <b>"위치적 유사성이나 물적 유사성이 있어 가치형성요인의 비교가 가능한 사례"</b>에 따라
-             반경 3km 내 인근 단지 ${cases.length}곳을 선정하였다.`}
+             반경 3km 내 인근 단지 ${cases.length}곳을 선정하였다.
+             ${r.pre?`<b>다만 본건은 이 단지 분양권 전매 실거래 ${r.pre.n}건이 있어, 아래 인근 사례는 참고로만 제시하고
+             기준단가로는 채택하지 않았다(§5).</b>`:""}`}
           <table class="mini" style="margin-top:6px">
             <thead><tr><th>${c.hasT?"평형":"사례"}</th><th>${c.hasT?"채택 거래":"준공·거래"}</th><th>㎡단가</th><th>비준가액</th></tr></thead>
             <tbody>${cases.map(x=>`<tr${x.me?' class="sum"':''}><td>${x.nm}</td><td>${x.d}</td>
@@ -1462,6 +1493,7 @@ function detail(area,bi,purp,ltv){
           ? (c.n>=100?`유효거래 100건 이상 — 신뢰등급 5(매우높음), 변동폭 ±2.8%`
              :c.n>=20?`유효거래 20~99건 — 신뢰등급 3~4, 변동폭 ±3.8%`
              :`유효거래 3~19건 — 신뢰등급 2, 변동폭 ±5.8%`)
+          : r.pre ? `본건 분양권 전매 실거래 ${r.pre.n}건 — ${r.pre.n>=20?`같은 방법의 실측 오차 중위 ${r.pre.P.mdape}%를 변동폭으로 하여`:"자체 거래 3~19건 단지와 같은 기준으로"} 변동폭 ±${(r.band*100).toFixed(1)}%, 신뢰등급 ${r.grade} (§5)`
           : (c.comps[0].d<=800?`최근접 사례 800m 이내 — 신뢰등급 2, 변동폭 ±7.5%`
              :c.comps[0].d<=1500?`최근접 사례 800~1500m — 신뢰등급 1~2, 변동폭 ±9.5%`
              :`최근접 사례 1500m 초과 — 신뢰등급 1, 변동폭 ±12.5%`)
@@ -1486,10 +1518,12 @@ function detail(area,bi,purp,ltv){
             </tbody>
           </table>
           <div class="calc" style="margin-top:8px;line-height:2.0">
+            ${r.pre?`비준단가(§2 인근 사례) &nbsp;<b>${man(r.pre.comp)}만원/㎡</b> — 참고, 채택하지 않음<br>
+            본건 분양권 전매 실거래 ${r.pre.an?`이 평형 ${r.pre.an}건`:`${r.pre.n}건`} 중위 &nbsp;<b>${man(au)}만원/㎡</b> — 채택 (§5)<br>`:""}
             ${mx?`비준단가(§2 인근 사례) &nbsp;<b>${man(mx.comp)}만원/㎡</b><br>
             전세환산단가(§5 본건 전세 ${man(mx.ju)}만 ÷ 인근 전세가율 ${(mx.lr*100).toFixed(1)}%) &nbsp;<b>${man(mx.uj)}만원/㎡</b><br>
             → 시산가액 조정: ${man(mx.comp)}<sup>${(1-mx.w).toFixed(1)}</sup> × ${man(mx.uj)}<sup>${mx.w.toFixed(1)}</sup> (가중 기하평균, §5)<br>`:""}
-            기준단가 ${c.hasT?"(대상 평형 채택거래 중위)":mx?"(비준 · 전세환산 조정)":"(인근 비준)"} &nbsp;<b>${Math.round(au/1e4).toLocaleString()}만원/㎡</b><br>
+            기준단가 ${c.hasT?"(대상 평형 채택거래 중위)":mx?"(비준 · 전세환산 조정)":r.pre?"(본건 분양권 실거래 중위)":"(인근 비준)"} &nbsp;<b>${Math.round(au/1e4).toLocaleString()}만원/㎡</b><br>
             × 시점수정치(②) &nbsp;<b>${t.toFixed(5)}</b><br>
             × 층별효용비율(④) &nbsp;<b>${f.toFixed(3)}</b><br>
             = 적용단가 &nbsp;<b>${Math.round(afterFloor/1e4).toLocaleString()}만원/㎡</b>
@@ -1502,7 +1536,7 @@ function detail(area,bi,purp,ltv){
           </div>
           <div style="font-size:12.5px;color:var(--gray-700);margin-top:10px">
             <b>변동범위(방어가능 범위) 산출 근거</b> — ${bandTierText}.
-            ${c.hasT?"표본이 많을수록 사례 간 편차가 통계적으로 줄어든다는 원칙":
+            ${c.hasT||r.pre?"표본이 많을수록 사례 간 편차가 통계적으로 줄어든다는 원칙":
                      "인근 사례와의 거리가 가까울수록 물적 유사성이 높아 편차가 줄어든다는 원칙"}에
             따라 이 앱이 내부적으로 정한 구간이며, 법령·실무기준이 정한 고정 수치가 아니다(참고용 신뢰구간).
             <div class="calc" style="margin-top:6px">
@@ -1519,8 +1553,28 @@ function detail(area,bi,purp,ltv){
         <div class="why-b">본건은 구분소유 부동산으로 감칙 제16조가 거래사례비교법을 주방식으로
           정하고 있다. ${r.mix?`다만 본건은 단지 자체의 매매사례가 없어 인근 사례 비준만으로는 오차가 크다.
             감칙 제12조 제2항에 따라 <b>본건 전세 실거래에 의한 환산가액을 함께 산출하여 두 시산가액을 조정</b>하였다.`
+           :r.pre?`본건은 등기 후 매매사례는 없으나 <b>이 단지 분양권 전매 실거래</b>가 있어, 인근 단지 사례 대신
+            본건 자체의 거래사례를 채택하였다.`
            :`이 앱은 <b>주방식 단일 적용</b>이다.`}
           ${(()=>{
+            if(r.pre){
+              const p=r.pre, P=p.P, man=v=>Math.round(v/1e4).toLocaleString(), d=r.au/p.comp-1, pc=v=>(Math.abs(v)*100).toFixed(1)+"%";
+              return `<table class="mini wrap" style="margin-top:8px"><tbody>
+                <tr><td>인근 비준단가 (§2, 참고)</td><td>${man(p.comp)}만원/㎡ — 인근 ${(c.comps||[]).length}개 단지 매매사례</td></tr>
+                <tr class="sum"><td>본건 분양권 전매 단가 (채택)</td><td><b>${man(r.au)}만원/㎡</b> — 이 단지 분양권 전매 ${p.n}건${p.an?` 중 이 평형 ${p.an}건의`:""} 중위
+                  (${ymDot(P.win.slice(0,6))}~${ymDot(P.win.slice(7))}, 입주권·해제 제외, 신고 단지명 「${p.nm}」). 비준단가 대비 ${d>=0?"+":"−"}${pc(d)}</td></tr>
+              </tbody></table>
+              <div style="font-size:12.5px;color:var(--gray-700);margin-top:6px">
+                분양권 전매는 본건 단지의 호실이 실제로 거래된 가격이다. 준공 시기가 다른 인근 단지의 매매사례보다
+                본건의 가치를 직접 보여주므로 이를 기준단가로 채택하였다. <b>정확도는 실측하였다.</b>
+                같은 기간에 분양권 전매와 등기 후 매매가 모두 신고된 ${P.nbt}개 단지에서 두 단가의 차이는 중위 ${P.mdape}%였고,
+                분양권 단가가 매매단가보다 중위 ${pc(P.bias/100)} ${P.bias<0?"낮았다":"높았다"}.
+                분양권 신고금액에는 통상 발코니 확장비·유상옵션 대금이 빠져 있다. 이 차이는 가산하지 않았다.
+                ${Math.abs(d)>0.2?`인근 비준단가와의 격차가 ${pc(d)}로 크다. <b>인근 사례 단지가 본건과 준공 시기·품등이
+                  다른 단지여서 생긴 차이로 판단하며, 결정가액은 본건 자체 거래를 따랐다.</b>`:""}
+                원가법·수익환원법은 재조달원가·환원이율 자료가 없어 수행하지 않았다.
+              </div>`;
+            }
             if(r.mix){
               const m=r.mix, man=v=>Math.round(v/1e4).toLocaleString(), pc=v=>(v*100).toFixed(1)+"%";
               const gap=m.uj/m.comp-1, dAu=r.au/m.comp-1;
@@ -1643,6 +1697,8 @@ function detail(area,bi,purp,ltv){
           본건은 구분소유 부동산으로서 감칙 제16조에 따라 거래사례비교법을 주방식으로 적용하였다.
           ${c.hasT
             ? `대상 단지의 유효거래 ${c.n}건에서 대상 평형의 ㎡단가 중위값을 기준단가로 채택하고,`
+            : r.pre ? `대상 단지에 등기 후 매매사례는 없으나 이 단지 분양권 전매 실거래 ${r.pre.n}건이 있어
+               그 ㎡단가 중위값을 기준단가로 채택하고(§5),`
             : `대상 단지에 거래사례가 없어 실무기준 [400-3.3.1.2] 제3호에 따라 인근
                ${(c.comps||[]).length}개 단지 사례를 선정하여 기준단가를 비준하고,
                ${r.mix?`본건 전세 실거래 ${r.mix.jn}건에 의한 환산가액과 시산가액을 조정한 뒤(§5),`:""}`}
@@ -1751,7 +1807,7 @@ function openCombinedReport(purp,ltv){
     </div>
     ${docCover({title, c, purp, lease:isConv?opt.lease:"", baseDate:TODAY(),
       extraRows:`<tr><th>대상평형</th><td>전용 ${c.areas.map(a=>a.a.toFixed(2)+"㎡").join(" · ")}
-          ${c.hasT?"(실거래로 확인된 평형)":c.areaSrc?"(건축물대장·공시가격 공부로 확인된 평형)"
+          ${c.hasT?"(실거래로 확인된 평형)":c.areaSrc==="presale"?"(이 단지 분양권 전매로 거래된 평형)":c.areaSrc?"(건축물대장·공시가격 공부로 확인된 평형)"
             :'<span style="color:#a8332b">(인근 단지 구성에서 차용 — 대상 단지 실측 아님)</span>'}</td></tr>
         ${c.yr?`<tr><th>준공</th><td>${c.yr}년${c.maxfl?` · 최고 ${c.maxfl}층`:""}</td></tr>`:""}`})}
     <div class="sect" style="margin-top:0">${gradeBlock(c)}</div>
