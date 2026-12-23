@@ -34,7 +34,12 @@ from concurrent.futures import ThreadPoolExecutor
 import requests
 from dotenv import dotenv_values
 
-SC = os.path.join(_HERE, "data")
+# 예약 실행이 1시간 넘게 걸린다. 그 사이 PC가 절전으로 들어가면 조회가 끊기므로 실행 동안만 깨워 둔다.
+if os.name == "nt":
+    import ctypes
+    ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)  # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+
+SC =os.path.join(_HERE, "data")
 DATA_JS = os.path.join(_REPO, "avm_app", "data.js")
 CKPT = os.path.join(SC, "areas_bldrgst.json")
 LOG = io.open(os.path.join(SC, "fix_areas_bldrgst_log.txt"), "a", encoding="utf-8")
