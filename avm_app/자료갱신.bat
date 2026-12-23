@@ -1,12 +1,12 @@
 @echo off
 chcp 65001 >nul
 REM 법무법인제이엘 AI 감정평가 — 자료 갱신 (하루 한 번 실행)
-REM 건축물대장 평형은 일일 한도(10,000건) 때문에 하루에 다 받지 못한다. 한도에 닿으면 스스로
-REM 멈추고, 다음 날 다시 실행하면 이어서 받는다. 전세·분양권은 이미 받은 시군구를 건너뛴다.
-REM Claude 없이 동작한다.
+REM see pipeline\README.md. Keep comments ASCII: long Korean REM lines were split and run as commands.
 
 cd /d "%~dp0pipeline"
 set PYTHONIOENCODING=utf-8
+
+echo ==== %date% %time%
 
 echo [1/5] 건축물대장 평형 조회 (한도까지)
 python -u 22_fix_areas_bldrgst.py --fetch-only
