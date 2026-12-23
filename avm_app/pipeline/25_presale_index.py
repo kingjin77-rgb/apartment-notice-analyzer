@@ -19,6 +19,7 @@
 import collections, io, json, os, re, statistics, sys, time
 import requests
 from dotenv import dotenv_values
+from _atomic import dump_json, write_text, single_instance
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _APP = os.path.dirname(_HERE)
@@ -100,6 +101,7 @@ def collect(code):
     return out, stat
 
 if "--index-only" not in sys.argv:
+    single_instance(os.path.join(SC, ".pipeline.lock"))
     assert KEY, "MOLIT_API_KEY 없음"
     P(f"시군구 {len(CODES)} · 기수집 {len(done)}")
     quota, got = False, 0
@@ -114,9 +116,9 @@ if "--index-only" not in sys.argv:
             P(f"  !! {code} {type(e).__name__}: {str(e)[:80]}"); continue   # 기록 안 함 → 재실행 시 재시도
         got += 1
         if got % 10 == 0:
-            json.dump(done, io.open(CKPT, "w", encoding="utf-8"), ensure_ascii=False)
+            dump_json(CKPT, done)
             P(f"  수집 {len(done)}/{len(CODES)}  {code} 분양권필지 {len(done[code])}  {dict(stat)}")
-    json.dump(done, io.open(CKPT, "w", encoding="utf-8"), ensure_ascii=False)
+    dump_json(CKPT, done)
     P(f"수집 {len(done)}/{len(CODES)}" + ("  — 일일한도 소진, 내일 재실행하면 이어서 받는다" if quota else ""))
 
 # ---------- B) 색인 ----------
@@ -195,10 +197,11 @@ if idx:
     P(f"분양권 ㎡단가(만원) min/med/max {us[0]} {statistics.median(us)} {us[-1]}")
     assert 100 < us[0] and us[-1] < 6000, "비정상 분양권 단가"
 
-io.open(os.path.join(_APP, "presale_index.js"), "w", encoding="utf-8").write(
+assert len(done) >= 0.95 * len(CODES), f"분양권 수집 {len(done)}/{len(CODES)} — 색인을 갱신하지 않음"
+write_text(os.path.join(_APP, "presale_index.js"), (
     "// 25_presale_index.py 생성 — 수정 금지\nconst PRESALE_INDEX=" +
     json.dumps({"win": f"{YMS[0]}~{YMS[-1]}", "mdape": mdape, "nbt": len(apes),
                 "bias": round(statistics.median(bias) * 100, 1) if bias else None,   # 분양권이 매매보다 낮으면 음수
                 "src": "국토교통부 아파트 분양권전매 실거래가 자료 (분양권, 해제 제외)", "c": idx},
-               ensure_ascii=False, separators=(",", ":")) + ";\n")
+               ensure_ascii=False, separators=(",", ":")) + ";\n"))
 P("presale_index.js 저장")

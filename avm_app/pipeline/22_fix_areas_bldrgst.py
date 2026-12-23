@@ -33,6 +33,7 @@ import io, json, re, time, threading, collections
 from concurrent.futures import ThreadPoolExecutor
 import requests
 from dotenv import dotenv_values
+from _atomic import dump_json, write_text, single_instance
 
 # 예약 실행이 1시간 넘게 걸린다. 그 사이 PC가 절전으로 들어가면 조회가 끊기므로 실행 동안만 깨워 둔다.
 if os.name == "nt":
@@ -103,8 +104,25 @@ P(f"K-APT bjdCode 매핑 {len(bjd)}건")
 txt = io.open(DATA_JS, encoding="utf-8").read()
 m = re.search(r"(const COMPLEX_DATA = )(\[.*\])(;)", txt, re.S)
 data = json.loads(m.group(2))
+def _lot(c):    # index.html lotKey()와 같은 규칙: 시군구|동|지번
+    t = (c.get("addr") or "").split()
+    if len(t) < 3: return None
+    out = t[:1]
+    for w in t[1:]:
+        if not w.endswith(("시", "군", "구", "도")): break
+        out.append(w)
+    return f"{' '.join(out)}|{t[-2]}|{t[-1]}"
+def _rent(c):   # index.html ctype(c)==="rent"
+    st = c.get("saleType") or ""
+    return not c.get("future") and (st == "임대" or (not st and bool(c.get("lh"))))
+# 같은 지번에 실거래 기록이 있는 거래0건 기록은 이름만 다른 같은 단지다. 앱이 실거래 기록에 합치므로
+# (index.html C 생성부) 평형을 받아도 쓰이지 않는다 — 한도만 쓴다. 임대 구분 기록은 앱이 남기므로 받는다.
+TRADED = {_lot(c) for c in data if c.get("hasT")} - {None}
 targets = [c for c in data if not c.get("hasT") and c.get("addr")
            and c.get("areaSrc") not in ("vworld", "bldrgst", "bldrgst_live")]
+_n = len(targets)
+targets = [c for c in targets if _rent(c) or _lot(c) not in TRADED]
+print(f"실거래 기록과 같은 지번이라 건너뜀 {_n - len(targets)}건")
 # 소단지부터 받는다. 대장은 세대당 여러 행이라 대단지 1곳이 80회 이상 호출을 쓴다(월계주공1단지 81회).
 # 일일 10,000건 한도에서 순서만 바꿔도 하루에 실측되는 단지 수가 몇 배로 는다. 대단지는 앱에서
 # 단지를 열 때 실시간 조회(runLiveAppraise)가 따로 받는다.
@@ -115,6 +133,7 @@ P(f"대상(거래0건·미보정) {len(targets)}건")
 #               반영되지 못하고 쌓이기만 해서(929건 성공, 반영 174건) 둘을 분리했다.
 APPLY_ONLY, FETCH_ONLY = "--apply-only" in sys.argv, "--fetch-only" in sys.argv
 if APPLY_ONLY: targets = []
+else: single_instance(os.path.join(SC, ".pipeline.lock"))
 
 done = {}
 if os.path.exists(CKPT):
@@ -188,6 +207,11 @@ def work(c):
             if not it: break
             rows += it
             if len(rows) >= total: break
+        else:   # 90쪽을 다 받고도 남는 초대형 단지 — 매일 90회를 다시 쓰지 않게 제외(앱의 클릭 조회가 받는다)
+            with _lk: done[k]=False; stat["대장90쪽초과"]+=1
+            return
+        if total and len(rows) < total:   # 중간 쪽이 비어 일부만 받음 — 성공으로 저장하면 평형이 빠진 채 반영된다
+            raise IOError("대장 일부만 수신")
     except Exception as e:
         with _lk:
             done[k] = None
@@ -227,7 +251,7 @@ with ThreadPoolExecutor(max_workers=1) as ex:   # 레이트리미터가 직렬�
         if (i + 1) % 20 == 0:   # 200이면 대단지 구간에서 저장 간격이 몇 시간이라 중단 시 손실이 크다
             with _lk:
                 snap = dict(done)
-            json.dump(snap, io.open(CKPT, "w", encoding="utf-8"), ensure_ascii=False)
+            dump_json(CKPT, snap)
             P(f"  진행 {i+1}/{len(targets)}  오늘 잔여한도 {QUOTA_LEFT[0]}  {dict(stat)}")
             if QUOTA_LEFT[0] == 0:
                 P("  !! 일일한도(10,000건) 소진 — 내일 다시 실행하면 이어서 받는다"); break
@@ -235,7 +259,7 @@ with ThreadPoolExecutor(max_workers=1) as ex:   # 레이트리미터가 직렬�
                 P(f"     오류 상위: {dict(collections.Counter(errs).most_common(3))}")
 
 if not APPLY_ONLY:   # 반영 전용 실행이 동시에 도는 조회 프로세스의 더 새 체크포인트를 덮어쓰지 않게
-    json.dump(done, io.open(CKPT, "w", encoding="utf-8"), ensure_ascii=False)
+    dump_json(CKPT, done)
 P(f"\n조회 완료: {dict(stat)}")
 if FETCH_ONLY:
     print("DONE fetch-only", dict(stat)); sys.exit(0)
@@ -260,6 +284,9 @@ for c in data:
 P(f"data.js 반영 {applied}건")
 
 nj = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-io.open(DATA_JS, "w", encoding="utf-8").write(txt[:m.start()] + m.group(1) + nj + m.group(3) + txt[m.end():])
-P(f"저장 완료 {len(nj)/1048576:.2f}MB")
+if nj == m.group(2):
+    P("data.js 변경 없음 — 다시 쓰지 않음")
+else:
+    write_text(DATA_JS, txt[:m.start()] + m.group(1) + nj + m.group(3) + txt[m.end():])
+    P(f"저장 완료 {len(nj)/1048576:.2f}MB")
 print("DONE", applied, dict(stat))

@@ -19,6 +19,7 @@ import collections, io, json, os, re, statistics, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 import requests
 from dotenv import dotenv_values
+from _atomic import dump_json, write_text, single_instance
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _APP = os.path.dirname(_HERE)
@@ -112,14 +113,15 @@ def work(code):
     with _lk:
         done[code] = out
         if len(done) % 5 == 0:
-            json.dump(dict(done), io.open(CKPT, "w", encoding="utf-8"), ensure_ascii=False)
+            dump_json(CKPT, dict(done))
             P(f"  수집 {len(done)}/{len(CODES)}  {code} 전세필지 {len(out)}  {dict(stat)}")
 
 if "--index-only" not in sys.argv:
+    single_instance(os.path.join(SC, ".pipeline.lock"))
     P(f"시군구 {len(CODES)} · 기수집 {len(done)}")
     with ThreadPoolExecutor(max_workers=2) as ex:   # 4면 초당 제한(429)에 걸린다
         list(ex.map(work, CODES))
-    json.dump(done, io.open(CKPT, "w", encoding="utf-8"), ensure_ascii=False)
+    dump_json(CKPT, done)
     P(f"수집 {len(done)}/{len(CODES)}" + ("  — 일일한도 소진, 내일 재실행하면 이어서 받는다" if QUOTA[0] else ""))
 
 # ---------- B) 색인 ----------
@@ -237,7 +239,10 @@ if BT:
 
 meta = {"win": f"{YMS[0]}~{YMS[-1]}", "mdape": round(mdape, 2), "nbt": len(apes),
         "src": "국토교통부 아파트 전월세 실거래가 자료 (순수 전세, 갱신계약 제외)"}
-io.open(os.path.join(_APP, "rent_index.js"), "w", encoding="utf-8").write(
+# 체크포인트가 날아간 뒤 일부 시군구만 다시 받은 상태로 온전한 색인을 덮어쓰지 않는다
+assert len(done) >= 0.95 * len(CODES), f"전세 수집 {len(done)}/{len(CODES)} — 색인을 갱신하지 않음"
+assert BT, "backtest_blend.json 없음 — 전세 혼합 가중이 빠진 색인을 쓰지 않음"
+write_text(os.path.join(_APP, "rent_index.js"), (
     "// 24_rent_index.py 생성 — 수정 금지\nconst RENT_INDEX=" +
-    json.dumps({**meta, "bt": BT, "g": G, "c": idx, "l": L}, ensure_ascii=False, separators=(",", ":")) + ";\n")
+    json.dumps({**meta, "bt": BT, "g": G, "c": idx, "l": L}, ensure_ascii=False, separators=(",", ":")) + ";\n"))
 P("rent_index.js 저장")

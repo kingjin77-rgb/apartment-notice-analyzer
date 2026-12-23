@@ -14,7 +14,8 @@ data.js의 단가는 거래별 단가의 중위값이라 거래월을 잃었다.
 (2026 전남광주 통합으로 경로가 바뀐 지역이 있어서). 없으면 시도 지수.
 app은 regKey()를 index.html에서 같은 규칙으로 다시 계산해 이 표를 찾는다.
 """
-import io, json, os, re, statistics, sys
+import datetime, io, json, os, re, statistics, sys
+import requests
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _APP = os.path.dirname(_HERE)
@@ -22,6 +23,8 @@ _REPO = os.path.dirname(_APP)
 sys.path.insert(0, os.path.join(_REPO, "apartment_notice_analyzer"))
 from dotenv import dotenv_values
 from modules.price_index import PriceIndexClient, STATBL
+sys.path.insert(0, _HERE)
+from _atomic import write_text
 
 V = {}
 for p in (os.path.join(_REPO, "apartment_notice_analyzer", ".env"),
@@ -39,18 +42,20 @@ STAT = STATBL["아파트"]
 
 # 기준시점 = 발표된 가장 최근 월
 base_ym = None
-y, m = 2026, 12
-for _ in range(12):
-    if cli._fetch_month(STAT, f"{y}{m:02d}"):
-        base_ym = f"{y}{m:02d}"; break
-    m -= 1
-    if not m: y, m = y - 1, 12
-assert base_ym, "R-ONE 최근 지수 없음"
-
+y, m = datetime.date.today().year, datetime.date.today().month   # 고정 연월이면 해가 바뀐 뒤 기준시점이 멈춘다
 idx = {}   # path -> {ym: val}
-for ym in WIN + [base_ym]:
-    for r in cli._fetch_month(STAT, ym):
-        idx.setdefault(r["CLS_FULLNM"], {})[ym] = float(r["DTA_VAL"])
+try:
+    for _ in range(12):
+        if cli._fetch_month(STAT, f"{y}{m:02d}"):
+            base_ym = f"{y}{m:02d}"; break
+        m -= 1
+        if not m: y, m = y - 1, 12
+    assert base_ym, "R-ONE 최근 지수 없음"
+    for ym in WIN + [base_ym]:
+        for r in cli._fetch_month(STAT, ym):
+            idx.setdefault(r["CLS_FULLNM"], {})[ym] = float(r["DTA_VAL"])
+except requests.RequestException as e:   # 예외 문구에 인증키가 든 주소가 들어 있어 종류만 남긴다
+    sys.exit(f"R-ONE 접속 실패: {type(e).__name__}")
 full = {p: v for p, v in idx.items() if all(ym in v for ym in WIN + [base_ym])}
 print("기준시점", base_ym, "경로", len(idx), "13개월 완비", len(full))
 
@@ -97,7 +102,7 @@ assert 0.8 < ratios[0] and ratios[-1] < 1.3, "비정상 시점수정치"
 
 meta = {"base": base_ym, "win": f"{WIN[0]}~{WIN[-1]}",
         "src": "한국부동산원 전국주택가격동향조사 (월) 매매가격지수_아파트(A_2024_00045)"}
-io.open(os.path.join(_APP, "time_index.js"), "w", encoding="utf-8").write(
+write_text(os.path.join(_APP, "time_index.js"), (
     "// 23_time_index.py 생성 — 수정 금지\nconst TIME_INDEX=" +
-    json.dumps({**meta, "r": out}, ensure_ascii=False, separators=(",", ":")) + ";\n")
+    json.dumps({**meta, "r": out}, ensure_ascii=False, separators=(",", ":")) + ";\n"))
 print("time_index.js 저장", len(out))
