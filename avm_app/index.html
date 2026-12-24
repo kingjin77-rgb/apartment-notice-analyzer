@@ -294,7 +294,7 @@ table.mini{width:100%;border-collapse:collapse;font-size:12.5px}
       <i style="background:var(--gold)"></i>거래 0건·희소 — 감정평가 필요<br>
       <i style="background:var(--navy)"></i>실거래 충분<br>
       <i style="background:var(--ink);border-radius:0"></i>점선 = 같은 위치에 단지 여럿(눌러서 선택)<br>
-      <span style="color:var(--gray-500);font-size:10px">마커 = 전용 84㎡ 환산 추정가 · 상단 버튼으로 분양/임대 구분</span>
+      <span style="color:var(--gray-500);font-size:10px">마커 = 84㎡에 가장 가까운 실거래 평형의 추정가 · 상단 버튼으로 분양/임대 구분</span>
     </div>
     <div id="pinNotice" style="display:none;position:absolute;top:11px;right:11px;z-index:10;
       background:var(--gold);color:#fff;padding:7px 12px;border-radius:2px;font-size:12px;font-weight:700;
@@ -558,6 +558,7 @@ function won(v){ // v: 원
   return e? (m? `${e}억 ${m.toLocaleString()}만` : `${e}억`) : `${m.toLocaleString()}만`;
 }
 function eok(v){ return (v/1e8).toFixed(1)+"억"; }
+function eok2(v){ return (v/1e8).toFixed(2)+"억"; }   // 문서용 — 금액은 백만원 단위라 0.01억이면 손실이 없다
 function TODAY(){ const d=new Date(); return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10); }  // 한국 날짜 — UTC로 뽑으면 오전 9시 전엔 어제가 된다
 
 /* ---------- 보고서 표지·서명란 ----------
@@ -583,8 +584,8 @@ function docCover(opts){
       ${extraRows||""}
     </table>
     ${result?`<div class="result">
-      <div class="u"><div class="l">일반(중위) 추정</div><div class="v">${eok(result.mid)}</div></div>
-      <div class="u fav"><div class="l">${result.dir<0?"최저":result.dir>0?"최고":"참고"}(입주민 유리) 추정</div><div class="v">${eok(result.favorable)}</div></div>
+      <div class="u"><div class="l">일반(중위) 추정</div><div class="v">${won(result.mid)}</div></div>
+      <div class="u fav"><div class="l">${result.dir<0?"최저":result.dir>0?"최고":"참고"}(입주민 유리) 추정</div><div class="v">${won(result.favorable)}</div></div>
     </div>`:""}
   </div>`;
 }
@@ -615,13 +616,18 @@ function gate(c){
   if(pureRental) return {ok:false, level:"none", why:"임대단지 — 매매시세 없음 (감정평가 대상)"};
 
   // 2) 평형이 전부 검증 탈락한 단지는 대상물건 자체가 특정되지 않는다.
-  if(c.areaOk===0) return {ok:false, level:"none", why:"공급 평형 미확정 — 대상물건 특정 불가"};
+  //    단, 평형을 이 단지 분양권 전매 실거래에서 가져온 경우(areaSrc "presale")는 거래로 확인된 평형이다.
+  if(c.areaOk===0&&c.areaSrc!=="presale") return {ok:false, level:"none", why:"공급 평형 미확정 — 대상물건 특정 불가"};
 
   // 3) 대상 단지 실거래가 있으면 최상위 근거.
   if(c.hasT) return {ok:true, level:"full", why:`대상 단지 유효거래 ${c.n}건`};
 
   // 4) 거래 0건은 인근 비준. 사례 3건 미만은 중위값이 성립하지 않는다.
   const nc=(c.comps||[]).length;
+  // 3-1) 본건 분양권 전매 실거래 — baseUnit()이 인근 비준보다 먼저 쓰는 근거다(조건을 baseUnit과 똑같이 둔다).
+  //      본건 거래가 3건 이상이면 인근 사례 수와 무관하게 산정한다.
+  const pre=!c.lh&&c.unit&&typeof PRESALE_INDEX!=="undefined"&&PRESALE_INDEX.c[lotKey(c)];
+  if(pre&&(pre[1]>=3||nc>=3)) return {ok:true, level:"est", why:`자체 매매 0건 · 본건 분양권 전매 실거래 ${pre[1]}건`};
   if(nc<3) return {ok:false, level:"none", why:`인근 비교사례 ${nc}건 — 산정 불가 (3건 이상 필요)`};
   return {ok:true, level:"est", why:`자체 거래 0건 · 인근 ${nc}개 단지 비준`};
 }
@@ -629,8 +635,11 @@ function gate(c){
 // 지도에는 실거래로 확인된 가격만 숫자로 띄운다. 거래이력 없는 단지·임대단지는
 // 애초에 "시세"가 존재하지 않으므로 지도 단계에서 추정치를 먼저 내밀지 않는다
 // (유저 지시: "없으면 표기하지마라, 니가 추정하지 마라, 감정할때만 보고하라").
-function pin84(c){
-  return gate(c).level==="full" ? eok(baseUnit(c).au*84.98*(timeAdj(c)?.t||1)) : null;
+function pinPrice(c){
+  if(gate(c).level!=="full") return null;
+  // 84㎡에 가장 가까운 실거래 평형(3건 이상)을 평형과 함께 낸다 — 84형이 없는 단지에 84㎡ 환산가를 띄우지 않는다
+  const a=c.areas.filter(x=>x.n>=3).sort((x,y)=>Math.abs(x.a-84.98)-Math.abs(y.a-84.98))[0];
+  return a ? `${Math.floor(a.a)}㎡ ${eok(baseUnit(c,a).au*a.a*(timeAdj(c)?.t||1))}` : null;
 }
 
 /* ---------- 지도 ---------- */
@@ -728,7 +737,7 @@ function draw(){
     const isSel = group.some(x=>x.nm===selNm);
     d.className="pin"+(c.rare?" rare":"")+(isSel?" on":"");
     if(group.length===1){
-      const price=pin84(c);
+      const price=pinPrice(c);
       d.innerHTML=`<div class="bx"><div class="nm">${c.nm}</div><div class="pr">${price||"감정평가 필요"}</div></div><div class="tail"></div>`;
       d.onclick=()=>pick(c.id);
     }else{
@@ -1259,8 +1268,8 @@ function cell(c,area,bi,purp,opt){
   }else{
     // 거래 0건 — 인근 유사단지 비준. 지역·개별요인 격차만큼 오차가 커진다
     const k=(c.comps||[]).length;
-    if(!k) return {na:true,n:0};
-    const near=c.comps[0].d;
+    if(!k&&!bu.pre) return {na:true,n:0};
+    const near=k?c.comps[0].d:Infinity;
     band = near<=800?0.075:(near<=1500?0.095:0.125);
     grade= near<=800&&k>=4?2:1;
     // 본건 전세로 조정한 경우: 실측 오차가 줄어든 비율만큼 변동폭을 줄이고 신뢰등급을 한 단계 올린다
@@ -1298,7 +1307,7 @@ function matrix(purp,ltv,opt){
   document.getElementById("panel").innerHTML=`
   <div class="phead"><h2>${c.nm}</h2>
     <div class="addr">평형 × 층대별 예상 감정평가액(중위값) · ${purp}${isConv?` · ${opt.lease}`:""}</div>
-    <div class="chips"><span class="chip navy">감정평가 완료</span>
+    <div class="chips"><span class="chip navy">AI 추정 완료</span>
       <span class="chip">기준시점 ${TODAY()}</span>
       ${isConv?`<span class="chip">임대경과 ${opt.ryears}년</span>`:""}</div></div>
   <div class="pbody">
@@ -1492,7 +1501,7 @@ function detail(area,bi,purp,ltv){
 
       <div class="why"><div class="why-h"><span class="n">4-1</span>층별효용 (실측, 호별요인 중 자동산출분)</div>
         <div class="why-b">${c.hasT?`이 단지 실거래 ${c.n}건을 층수로 회귀하여 층대별 효용비율을 산출.`:`이 단지는 거래가 없어 인근 비교단지 실거래에서 산출한 층대별 효용비율을 적용.`}
-          <div class="calc">㎡단가 ${Math.round(r.unit/1e4).toLocaleString()}만 × ${area.toFixed(2)}㎡ = ${won(r.mid)}</div>
+          <div class="calc">㎡단가 ${Math.round(r.unit/1e4).toLocaleString()}만 × ${area.toFixed(2)}㎡${r.wear>0?` × (1 − 임대사용마모 ${(r.wear*100).toFixed(1)}%)`:""} = ${won(r.mid)}</div>
           <table class="mini" style="margin-top:6px">
             <thead><tr><th>층대</th><th>효용비율</th></tr></thead>
             <tbody>${c.fadj.map((f,i)=>`<tr${i===bi?' class="sum"':''}><td>${BANDS[i][0]} (${bandLabel(bf[i])})</td>
@@ -1809,7 +1818,7 @@ function openCombinedReport(purp,ltv){
     c.fadj.forEach((f,bi)=>{
       const r=cell(c,a.a,bi,purp,opt);
       if(!r||r.na){ tds+=`<td class="na">산정불가</td>`; return; }
-      tds+=`<td class="c"><b>${eok(r.mid)}</b><span class="sm" style="color:var(--neg)">${r.dir<0?"최저":r.dir>0?"최고":"참고"} ${eok(r.favorable)}</span></td>`;
+      tds+=`<td class="c"><b>${eok2(r.mid)}</b><span class="sm" style="color:var(--neg)">${r.dir<0?"최저":r.dir>0?"최고":"참고"} ${eok2(r.favorable)}</span></td>`;
     });
     rows+=`<tr><td><b>${a.a.toFixed(2)}</b><span class="sm">${Math.round(a.a/3.3058)}평 · ${a.n}건</span></td>${tds}</tr>`;
   });
@@ -1823,13 +1832,15 @@ function openCombinedReport(purp,ltv){
         const s=installmentSchedule(opt.initPrice,midCell.mid);
         convRows+=`<tr><td>${a.a.toFixed(2)}㎡</td><td>${won(s.total)}</td><td>①~③ 확정 ${won(s.y1+s.y4+s.fixed3)} + ④ 감정가연동 ${won(s.final4)}</td></tr>`;
       }else{
-        const cv=conversionPrice(midCell.mid,opt.lease,opt.bcost);
-        convRows+=`<tr><td>${a.a.toFixed(2)}㎡</td><td>${cv.price!=null?won(cv.price):"입력값 필요"}</td><td>${cv.basis}</td></tr>`;
+        // 건설원가는 평형마다 다르다. 입력값은 하나뿐이라 평형이 여럿이면 어느 평형에도 붙이지 않는다
+        const perSize=opt.lease==="5년"&&c.areas.length>1;
+        const cv=conversionPrice(midCell.mid,opt.lease,perSize?0:opt.bcost);
+        convRows+=`<tr><td>${a.a.toFixed(2)}㎡</td><td>${cv.price!=null?won(cv.price):perSize?"평형별 건설원가 필요":"입력값 필요"}</td><td>${cv.basis}${perSize?" · 평형별 개별 보고서에서 해당 평형 건설원가로 산출":""}</td></tr>`;
       }
     });
   }
   const title=`${c.nm} 통합 예상 감정평가액 검토보고서 (전 평형)`;
-  window.__RPT_FNAME=`${c.nm}_통합감정평가_${opt.lease||purp}_${TODAY()}`.replace(/\s+/g,"_")+".html";
+  window.__RPT_FNAME=`${c.nm}_통합예상감정평가_${opt.lease||purp}_${TODAY()}`.replace(/\s+/g,"_")+".html";
   window.__RPT_BACK=()=>matrix(purp,ltv);
   document.getElementById("panel").innerHTML=`
   <div class="pbody rptview doc">
