@@ -969,6 +969,13 @@ function bandFloors(c){
 }
 const bandLabel = b => b ? `${b[0]}~${b[1]}층` : "해당 없음";
 
+/* 대장 주거 전유 세대수와 K-APT 총세대수가 5% 넘게 다른데도 "실측"으로만 표시되던 단지가 161곳이다
+   (배치·클릭 조회 모두 50% 이내면 채택한다). 채택은 유지하되 화면과 보고서에 그 차이를 밝힌다. */
+function areaGapTxt(c){
+  if(!/^bldrgst/.test(c.areaSrc||"")||!c.units||!c.areaN) return "";
+  const d=Math.abs(c.areaN-c.units)/c.units;
+  return d<=0.05?"":` 다만 건축물대장의 주거 전유는 ${c.areaN.toLocaleString()}세대로 K-APT 총세대수 ${c.units.toLocaleString()}세대와 ${Math.round(d*100)}% 다르다. 대장은 이 지번 전체를 센 값이어서, 지번과 단지 범위가 어긋난 만큼 평형 목록이 대상 단지와 정확히 일치하지 않는다.`;
+}
 /* 평형 출처를 정직하게 3분기한다. 지금까지 V-World 세대별 공시가격 실측과
    인근 단지에서 그대로 복사해온 값이 화면에서 같은 문구로 뭉뚱그려져 있었다. */
 function areaSrcLabel(c){
@@ -989,7 +996,7 @@ function gradeBlock(c){
     ${c.areaSrc==="vworld"?"공급 평형은 세대별 공시가격으로 실측 확인하였다.":""}</div>`;
   const mx=baseUnit(c).mix, e=mx?mx.bt.mix:9.4, pr=baseUnit(c).pre;
   const aTxt=c.areaSrc==="presale"?"전용면적은 이 단지 분양권 전매로 실제 거래된 평형이다(거래되지 않은 평형은 빠져 있다)."
-            :c.areaSrc?"전용면적은 공부(건축물대장·공시가격)로 확인한 값이다."
+            :c.areaSrc?"전용면적은 공부(건축물대장·공시가격)로 확인한 값이다."+areaGapTxt(c)
             :"전용면적은 인근 단지 구성에서 가져온 값으로 대상 단지 실측이 아니다.";
   if(pr) return `<div class="notice" style="margin-top:8px">
     <b style="color:var(--gold)">본 단지는 등기 후 매매 실거래가 0건이다.</b>
@@ -1086,6 +1093,7 @@ function renderComplex(){
           ${g.level==="full"?(a.n>=3?(u=>`<td>${(u/1e4).toFixed(1)}만</td><td>${eok(u*a.a)}</td>`)(baseUnit(c,a).au):"<td>—</td><td>—</td>"):""}</tr>`).join("")}</tbody>
       </table>`:`<div style="font-size:12.5px;color:var(--gold)">공급 평형이 확정되지 않았습니다.</div>`}
       ${areaMixTable(c)}
+      ${areaGapTxt(c)?`<div style="font-size:11px;color:var(--gold);margin-top:6px">※${areaGapTxt(c).replace(" 다만","")}</div>`:""}
       ${!c.hasT&&c.areaSrc!=="vworld"&&c.areaSrc!=="bldrgst_live"?`
         ${c.areaSrc==="presale"?`<div style="font-size:11px;color:var(--gray-700);margin-top:6px">
           이 단지 분양권 전매로 2건 이상 거래된 평형이다. 거래가 없었던 평형은 빠져 있다.</div>`
