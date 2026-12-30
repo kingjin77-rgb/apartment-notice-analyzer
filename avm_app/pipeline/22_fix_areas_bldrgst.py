@@ -268,7 +268,8 @@ with ThreadPoolExecutor(max_workers=1) as ex:   # 레이트리미터가 직렬�
             dump_json(CKPT, snap)
             P(f"  진행 {i+1}/{len(targets)}  오늘 잔여한도 {QUOTA_LEFT[0]}  {dict(stat)}")
             if QUOTA_LEFT[0] == 0 or HOLD[0]:
-                P(f"  !! 오늘 한도 소진(앱 조회용 {RESERVE}건 남김) — 내일 다시 실행하면 이어서 받는다"); break
+                P("  !! 일일한도(10,000건) 소진 — 내일 다시 실행하면 이어서 받는다" if QUOTA_LEFT[0] == 0 else
+                  f"  !! 앱 조회용 {RESERVE}건을 남기고 멈춤(잔여 {QUOTA_LEFT[0]}) — 내일 다시 실행하면 이어서 받는다"); break
             if errs:
                 P(f"     오류 상위: {dict(collections.Counter(errs).most_common(3))}")
 
