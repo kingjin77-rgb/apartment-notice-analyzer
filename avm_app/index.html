@@ -328,10 +328,10 @@ table.mini{width:100%;border-collapse:collapse;font-size:12.5px}
 
 <script src="keys.js"></script>
 <script src="time_index.js?v=20261216"></script>
-<script src="rent_index.js?v=20261230"></script>
-<script src="presale_index.js?v=20261216b"></script>
-<script src="trade_index.js?v=20261230b"></script>
-<script src="data.js?v=20261230"></script>
+<script src="rent_index.js?v=20261230b"></script>
+<script src="presale_index.js?v=20261230"></script>
+<script src="trade_index.js?v=20261230c"></script>
+<script src="data.js?v=20261230b"></script>
 <script>
 const _K = window.AVM_KEYS || {};
 const KAKAO_KEY = _K.KAKAO_JS || "6dd941689e3c39956d9ba809f127c947";
@@ -384,7 +384,22 @@ const C=(()=>{
   const all=COMPLEX_DATA.map(c=>({...c})), byLot=new Map();
   applyTrades(all);
   for(const t of all) if(t.hasT){ const k=lotKey(t); if(k){ if(!byLot.has(k)) byLot.set(k,[]); byLot.get(k).push(t); } }
+  // 같은 필지에서 같은 거래묶음(신고 단지명·건수·마지막 계약일)에 연결된 실거래 기록은 한 단지다.
+  // 화성 최초 수집분과 경기 수집분이 이름만 달리 두 번 들어와 핀이 겹쳐 있었다(2026-12-30: 135필지 153건).
+  // 단지코드(seq)가 있는 쪽을 남기고 다른 이름은 aka로 넘겨 검색되게 한다.
+  const dup=new Set();
+  for(const [k,L] of byLot) if(L.length>1){
+    const g=new Map();
+    for(const t of L){ const key=t.tr?`${t.tr.nm}|${t.tr.n}|${t.tr.to}`:`|${t.n}|${t.unit}`; if(!g.has(key)) g.set(key,[]); g.get(key).push(t); }
+    for(const G of g.values()) if(G.length>1){
+      const keep=G.find(t=>t.seq)||G[0];
+      for(const t of G) if(t!==keep){ dup.add(t); (keep.aka=keep.aka||[]).push(t.nm);
+        if(!keep.kaptCode&&t.kaptCode) keep.kaptCode=t.kaptCode; if(!keep.road&&t.road) keep.road=t.road; }
+    }
+    byLot.set(k,L.filter(t=>!dup.has(t)));
+  }
   return all.filter(z=>{
+    if(dup.has(z)) return false;
     const L=!z.hasT&&ctype(z)!=="rent"&&byLot.get(lotKey(z)); if(!L) return true;
     const t=L.reduce((a,b)=>b.n>a.n?b:a);
     (t.aka=t.aka||[]).push(z.nm);
@@ -1082,7 +1097,7 @@ function renderComplex(){
   <div class="phead">
     <h2>${c.nm}</h2>
     <div class="addr">${c.addr}${c.road?` · ${c.road}`:""}</div>
-    ${c.aka?`<div class="addr">K-APT 단지명: ${c.aka.join(" · ")}</div>`:""}
+    ${c.aka?`<div class="addr">다른 이름(K-APT·실거래 신고): ${[...new Set(c.aka)].join(" · ")}</div>`:""}
     <div class="chips">
       ${!c.hasT?'<span class="chip gold">실거래 0건 — 인근 사례로 AI 감정</span>'
         :(c.n<20?'<span class="chip gold">거래 희소</span>':'<span class="chip navy">실거래 충분</span>')}
