@@ -33,3 +33,6 @@ keys.js
 # graphify 산출물 (재생성 가능)
 graphify-out/
 .pipeline.lock
+
+# 27번 최근 실거래 원자료 (매일 다시 받는다, 수십 MB)
+avm_app/pipeline/data/trades_recent/

@@ -51,7 +51,13 @@ try:
         m -= 1
         if not m: y, m = y - 1, 12
     assert base_ym, "R-ONE 최근 지수 없음"
-    for ym in WIN + [base_ym]:
+    # 수집기간 뒤부터 기준월까지도 받는다 — 27번(최근 실거래)이 거래월별 지수로 거래 하나하나를 시점수정한다
+    after, (yy, mm) = [], (int(WIN[-1][:4]), int(WIN[-1][4:]))
+    while f"{yy}{mm:02d}" < base_ym:
+        mm += 1
+        if mm > 12: yy, mm = yy + 1, 1
+        after.append(f"{yy}{mm:02d}")
+    for ym in WIN + after:
         for r in cli._fetch_month(STAT, ym):
             idx.setdefault(r["CLS_FULLNM"], {})[ym] = float(r["DTA_VAL"])
 except requests.RequestException as e:   # 예외 문구에 인증키가 든 주소가 들어 있어 종류만 남긴다
@@ -94,6 +100,9 @@ for k in keys:
     out[k] = [round(v[base_ym] / deal, 5), p, round(deal, 2), round(v[base_ym], 2)]
     lvl["시군구" if p.split(">")[-1] in k.split()[1:] else "시도"] += 1
 
+from _atomic import dump_json
+dump_json(os.path.join(_HERE, "data", "time_index_monthly.json"),
+          {"base": base_ym, "win": WIN, "r": {k: full[out[k][1]] for k in out}})
 ratios = sorted(x[0] for x in out.values())
 print("키", len(keys), "매칭", len(out), lvl, "미매칭", len(miss), miss[:10])
 print("시점수정치 분포 min/med/max", ratios[0], statistics.median(ratios), ratios[-1])

@@ -330,6 +330,7 @@ table.mini{width:100%;border-collapse:collapse;font-size:12.5px}
 <script src="time_index.js?v=20261216"></script>
 <script src="rent_index.js?v=20261230"></script>
 <script src="presale_index.js?v=20261216b"></script>
+<script src="trade_index.js?v=20261230"></script>
 <script src="data.js?v=20261230"></script>
 <script>
 const _K = window.AVM_KEYS || {};
@@ -340,8 +341,35 @@ let map=null, ovs=[], selNm=null, filter="all", cur=null;
 // (2026-12-23 확인: 12,249곳 중 8,586곳). 따로 두면 거래가 있는 단지를 0건으로 표시하고 인근 비준으로 추정하게 된다.
 // 실거래 기록에 합치고 K-APT 단지명은 aka로 남겨 검색되게 한다. 임대로 구분된 기록은 같은 지번의 별개 임대동일 수 있어 남긴다.
 // 22번(대장 평형 조회)도 같은 기준으로 이 기록들을 건너뛴다.
+/* 최근 12개월 매매 실거래(27번 → trade_index.js). data.js의 단가는 2025.09~2026.08 거래에서 멈춰 있다
+   (2026-12-30 지적: "최근 실거래가 아니다"). 색인이 있으면 단가·건수·평형별 단가를 최근 값으로 바꾼다.
+   색인에는 거래 하나하나를 거래월 지수 → 기준월 지수로 고친 뒤의 중위도 같이 들어 있어,
+   그 비(보정 후 ÷ 보정 전)를 이 단지의 시점수정치로 쓴다(t / tOwn). 색인이 없으면 예전 값 그대로다. */
+function applyTrades(all){
+  if(typeof TRADE_INDEX==="undefined") return;
+  for(const c of all){
+    const k=lotKey(c); if(!k) continue;
+    const e=c.hasT&&(TRADE_INDEX.c[k]||{})[c.nm], z=!c.hasT&&c.comps&&(TRADE_INDEX.z[k]||{})[c.nm];
+    if(e){
+      const [n,nRaw,u,ua,from,to,areas,last,nm,m]=e;
+      c.tr={n,from,to,raw:u*1e3,adj:ua*1e3,last,nm,m};
+      c.n=n; c.nRaw=nRaw; c.unit=u*1e3; c.tOwn=ua/u; delete c.regRate;
+      const fresh=areas.map(([a,an,au,aa,am])=>({a,n:an,u:au*1e3,ua:aa*1e3,t:aa/au,m:am}));
+      // 최근 12개월 거래가 3건 미만인 평형은 옛 수집기간 값을 그대로 둔다(old — 시점수정도 옛 방식)
+      const stale=(c.areas||[]).filter(o=>!fresh.some(f=>Math.abs(f.a-o.a)<0.01)).map(o=>({...o,old:1}));
+      c.areas=[...fresh,...stale];
+    }else if(z){
+      const [u,ua,m,disp]=z;
+      c.cz={m,k:c.comps.length,raw:u*1e3,adj:ua*1e3};
+      c.comps=c.comps.map((x,i)=>disp[i]?{...x,n:disp[i][0],unit:disp[i][1]*1e3,adj:x.adj*disp[i][1]*1e3/x.unit,fresh:1}:x);
+      c.unit=u*1e3; c.tOwn=ua/u;
+      c.areas=(c.areas||[]).map(a=>({...a,u:c.unit}));
+    }
+  }
+}
 const C=(()=>{
   const all=COMPLEX_DATA.map(c=>({...c})), byLot=new Map();
+  applyTrades(all);
   for(const t of all) if(t.hasT){ const k=lotKey(t); if(k){ if(!byLot.has(k)) byLot.set(k,[]); byLot.get(k).push(t); } }
   return all.filter(z=>{
     const L=!z.hasT&&ctype(z)!=="rent"&&byLot.get(lotKey(z)); if(!L) return true;
@@ -641,8 +669,10 @@ function gate(c){
 function pinPrice(c){
   if(gate(c).level!=="full") return null;
   // 84㎡에 가장 가까운 실거래 평형(3건 이상)을 평형과 함께 낸다 — 84형이 없는 단지에 84㎡ 환산가를 띄우지 않는다
-  const a=c.areas.filter(x=>x.n>=3).sort((x,y)=>Math.abs(x.a-84.98)-Math.abs(y.a-84.98))[0];
-  return a ? `${Math.floor(a.a)}㎡ ${eok(baseUnit(c,a).au*a.a*(timeAdj(c)?.t||1))}` : null;
+  // 최근 12개월 거래로 갱신된 평형이 있으면 그 가운데서 고른다(옛 수집기간 값만 남은 평형을 지도에 올리지 않는다)
+  const pool=c.areas.filter(x=>x.n>=3), fr=pool.filter(x=>!x.old);
+  const a=(fr.length?fr:pool).sort((x,y)=>Math.abs(x.a-84.98)-Math.abs(y.a-84.98))[0], bu=a&&baseUnit(c,a);
+  return a ? `${Math.floor(a.a)}㎡ ${eok(bu.au*a.a*bu.t)}` : null;
 }
 
 /* ---------- 지도 ---------- */
@@ -995,7 +1025,8 @@ function areaSrcLabel(c){
 function gradeBlock(c){
   const g=gate(c);
   if(c.hasT) return `<div class="notice" style="margin-top:8px">
-    본 산정은 <b>대상 단지 실거래 ${c.n}건</b>에 근거한다.
+    본 산정은 <b>대상 단지 실거래 ${c.n}건</b>${c.tr?`(최근 12개월 ${WINTXT(TRADE_INDEX.win)} 신고분, ${TRADE_INDEX.at} 수집)`
+      :typeof TRADE_INDEX!=="undefined"?`(최근 12개월 거래 3건 미만 — 이전 수집기간 ${WINTXT(TIME_INDEX.win)} 신고분)`:""}에 근거한다.
     ${c.areaSrc==="vworld"?"공급 평형은 세대별 공시가격으로 실측 확인하였다.":""}</div>`;
   const mx=baseUnit(c).mix, e=mx?mx.bt.mix:9.4, pr=baseUnit(c).pre;
   const aTxt=c.areaSrc==="presale"?"전용면적은 이 단지 분양권 전매로 실제 거래된 평형이다(거래되지 않은 평형은 빠져 있다)."
@@ -1063,7 +1094,10 @@ function renderComplex(){
        :`<tr><th>자체 실거래</th><td><b style="color:var(--gold)">0건</b> — ${baseUnit(c).pre?`이 단지 분양권 전매 실거래 ${baseUnit(c).pre.n}건으로 산정`:"인근 유사단지 비준 적용"}</td></tr>
          <tr><th>비교사례</th><td>반경 3km 내 <b>${(c.comps||[]).length}개 단지</b></td></tr>`}
        ${g.level==="full"
-         ?`<tr><th>㎡당 단가</th><td><b>${(c.unit/1e4).toFixed(1)}만원</b> (자체 실거래 중위값)</td></tr>`
+         ?`<tr><th>㎡당 단가</th><td><b>${(c.unit/1e4).toFixed(1)}만원</b> (자체 실거래 중위값 · ${c.tr?MWIN(c.tr.m)
+              :`<span style="color:var(--gold)">최근 12개월 거래 3건 미만 — 이전 수집기간 ${WINTXT(TIME_INDEX.win)}</span>`})</td></tr>
+            ${c.tr?`<tr><th>최근 계약</th><td>${c.tr.last.slice(0,3).map(([d,a,amt,fl])=>`${YMD(d)} · ${a.toFixed(2)}㎡ · ${fl}층 · <b>${AMT(amt)}</b>`).join("<br>")}
+              <div style="font-size:11px;color:var(--gray-500)">국토부 실거래 신고분 · ${TRADE_INDEX.at} 수집</div></td></tr>`:""}`
          :`<tr><th>㎡당 단가</th><td><span style="color:var(--gray-500)">${g.ok?"감정평가 실행 후 산정근거와 함께 제시":"산정하지 않음"}</span></td></tr>`}
       </tbody></table>
       ${!g.ok?`<div class="notice" style="margin-top:8px"><b>${g.why}</b><br>
@@ -1092,7 +1126,7 @@ function renderComplex(){
       ${(c.areas||[]).length?`<table class="mini">
         <thead><tr><th>전용(㎡)</th><th>평형</th><th>거래</th>${g.level==="full"?"<th>㎡단가</th><th>환산가</th>":""}</tr></thead>
         <tbody>${c.areas.map(a=>`<tr><td><b>${a.a.toFixed(2)}</b></td>
-          <td>${Math.round(a.a/3.3058)}평</td><td>${a.n?a.n+"건":"—"}</td>
+          <td>${Math.round(a.a/3.3058)}평</td><td>${a.n?a.n+"건":"—"}${a.old?'<span style="color:var(--gold);font-size:11px"> 이전 기간</span>':''}</td>
           ${g.level==="full"?(a.n>=3?(u=>`<td>${(u/1e4).toFixed(1)}만</td><td>${eok(u*a.a)}</td>`)(baseUnit(c,a).au):"<td>—</td><td>—</td>"):""}</tr>`).join("")}</tbody>
       </table>`:`<div style="font-size:12.5px;color:var(--gold)">공급 평형이 확정되지 않았습니다.</div>`}
       ${areaMixTable(c)}
@@ -1198,7 +1232,8 @@ function installmentSchedule(initialPrice, earlyAppraised, lhRate, earlyYear){
 /* ---------- 감정평가 실행 ---------- */
 // 실제로 수행하는 단계만 적는다. 시점수정은 time_index.js가 실렸을 때만 넣는다.
 // 전세 대조는 rent_index.js가 실렸을 때만 넣는다(거래 0건 단지는 시산가액 조정, 그 외는 §5 참고).
-const LOGS=["국토부 실거래가 조회 (2025.09~2026.08)","계약해제·직거래 제외",
+const WINTXT=s=>s.replace(/(\d{4})(\d{2})/g,"$1.$2");
+const LOGS=[typeof TRADE_INDEX!=="undefined"?`국토부 실거래가 조회 (최근 12개월 ${WINTXT(TRADE_INDEX.win)}, ${TRADE_INDEX.at} 수집)`:"국토부 실거래가 조회 (2025.09~2026.08)","계약해제·직거래 제외",
  "단지별 MAD 이상치 제거","공부상 공급유형·평형 검증",
  ...(typeof TIME_INDEX!=="undefined"?[`부동산원 아파트 매매가격지수 시점수정 (기준 ${ymDot(TIME_INDEX.base)})`]:[]),
  "층별효용비율 회귀 추정","거래사례비교법 비준가액 산출",
@@ -1228,6 +1263,57 @@ function run(){
    regKey는 23번 reg_key()와 같은 규칙이어야 한다. 표가 없거나 못 찾으면 1.000. */
 function regKey(a){ const t=(a||"").trim().split(/\s+/), o=t.slice(0,1);
   for(const w of t.slice(1)){ if(!/[시군구도]$/.test(w)) break; o.push(w); } return o.join(" "); }
+/* 단가에 쓴 거래의 기간(27번: 최근 3개월 3건 이상 → 6개월 → 12개월)과 그 규칙의 근거(28번 검증) */
+const MWIN=m=>`최근 ${m}개월 ${WINTXT(m===3?TRADE_INDEX.win3:m===6?TRADE_INDEX.win6:TRADE_INDEX.win)}`;
+const RECENCY=()=>{ const b=TRADE_INDEX.bt;
+  return `기준시점에 가까운 사례를 우선한다: 최근 3개월 거래가 3건 이상이면 그 거래만, 아니면 최근 6개월(3건 이상), 그것도 아니면 12개월 전체를 쓴다`
+    +(b?`. ${ymDot(b.base)} 실거래 ${b.n.toLocaleString()}곳(단지·평형)을 가려 놓고 직전 거래로 맞혀 본 결과 오차 중위가 전체 기간 ${b.all}% · 6개월 우선 ${b.m6}% · 3개월 우선 ${b.m3}%로 이 순서가 가장 작았다`:""); };
+const AMT=man=>+(man/1e4).toFixed(4)+"억";   // 신고금액(만원) 그대로 — 반올림하지 않는다
+const YMD=d=>{ d=String(d); return `${d.slice(0,4)}.${d.slice(4,6)}.${d.slice(6)}`; };
+/* 최근 계약 내역 — 색인에 실린 채택 거래 가운데 최근 6건. 대상 평형은 음영. */
+function recentTrades(c,area){
+  if(!c.tr||!c.tr.last.length) return "";
+  return `<table class="mini" style="margin-top:8px">
+    <thead><tr><th>계약일</th><th>전용(㎡)</th><th>층</th><th>거래금액</th></tr></thead>
+    <tbody>${c.tr.last.map(([d,a,amt,fl])=>`<tr${area&&Math.abs(a-area)<0.01?' class="sum"':''}><td>${YMD(d)}</td>
+      <td>${a.toFixed(2)}</td><td>${fl}층</td><td><b>${AMT(amt)}</b></td></tr>`).join("")}</tbody></table>`;
+}
+/* §3 시점수정 — 최근 12개월 실거래로 갱신된 단가(자체 거래 · 사례단지)의 설명. 옛 방식은 호출부에 그대로 있다. */
+function timeWhy(c,area,r){
+  const T=TRADE_INDEX, k=r.ti.kind, base=ymDot(T.base), won1=v=>Math.round(v).toLocaleString()+"원";
+  const reg=r.ti.region?`<tr><td>적용 지역</td><td>${r.ti.region}</td></tr>`:"";
+  const foot=`<div style="font-size:12.5px;color:var(--gray-700);margin-top:6px">
+    지수는 한국부동산원 아파트 매매가격지수(월)다. 기준월(${base})은 발표된 가장 최근 지수이며,
+    그 뒤에 계약된 거래는 해당 월 지수가 아직 없어 보정하지 않았다(1.000).
+    해당 시군구 지수가 발표되지 않는 지역은 시도 지수를 적용하였다.</div>`;
+  const tbl=rows=>`<table class="mini" style="margin-top:8px"><tbody>${reg}${rows}</tbody></table>`;
+  if(k==="own"){
+    const rec=c.areas.find(x=>Math.abs(x.a-area)<0.01)||{};
+    const o=rec.t?{lab:`전용 ${rec.a.toFixed(2)}㎡ ${rec.n}건 — ${MWIN(rec.m)}`,raw:rec.u,adj:rec.ua}:{lab:`단지 전체 — ${MWIN(c.tr.m)}`,raw:c.tr.raw,adj:c.tr.adj};
+    return `거래사례는 <b>최근 12개월(${WINTXT(T.win)})</b> 신고분이다. ${RECENCY()}. 거래 하나하나를
+      <b>그 거래가 계약된 달의 지수 → 기준월 지수</b>로 고친 뒤 중위값을 취하였다(거래별 시점수정).
+      ${tbl(`<tr><td>채택 거래</td><td>${o.lab} (단지 전체 ${c.tr.n}건 · 계약일 ${YMD(c.tr.from)} ~ ${YMD(c.tr.to)})</td></tr>
+        <tr><td>보정 전 ㎡단가 중위</td><td>${won1(o.raw)}</td></tr>
+        <tr><td>보정 후 ㎡단가 중위</td><td>${won1(o.adj)} (기준월 ${base})</td></tr>
+        <tr class="sum"><td>시점수정치</td><td><b>${won1(o.adj)} ÷ ${won1(o.raw)} ≒ ${r.t.toFixed(5)}</b></td></tr>`)}${foot}`;
+  }
+  if(k==="old")
+    return `이 평형은 최근 12개월(${WINTXT(T.win)}) 거래가 3건 미만이다. 그래서 <b>이전 수집기간(${WINTXT(TIME_INDEX.win)})의
+      ㎡단가 중위</b>를 쓰고, 그 기간의 월별 지수 평균 대비 기준월 지수로 보정하였다.
+      ${tbl(`<tr><td>거래시점 지수</td><td>${r.ti.deal.toFixed(2)} (이전 수집기간 12개월 월별 지수 평균)</td></tr>
+        <tr><td>기준시점 지수</td><td>${r.ti.base.toFixed(2)} (${ymDot(TIME_INDEX.base)})</td></tr>
+        <tr class="sum"><td>시점수정치</td><td><b>${r.ti.base.toFixed(2)} ÷ ${r.ti.deal.toFixed(2)} ≒ ${r.t.toFixed(5)}</b></td></tr>`)}${foot}`;
+  // comps · mix — 거래 0건 단지: 사례단지 단가를 최근 실거래로 갱신
+  const z=c.cz, tc=z.adj/z.raw, w=r.mix?r.mix.w:0;
+  return `대상 단지에 거래가 없어 인근 사례단지의 단가로 비준한다. 사례단지 ${z.k}곳 중 <b>${z.m}곳</b>은
+    최근 12개월(${WINTXT(T.win)}) 실거래로 단가를 갱신하고 거래별로 시점수정하였다${z.m<z.k
+      ?`. 나머지 ${z.k-z.m}곳은 최근 거래가 3건 미만이어서 이전 수집기간(${WINTXT(TIME_INDEX.win)}) 단가에 그 기간 평균 지수를 적용하였다`:""}.
+    ${tbl(`<tr><td>비준단가 (보정 전)</td><td>${won1(z.raw)}</td></tr>
+      <tr><td>비준단가 (보정 후)</td><td>${won1(z.adj)} (기준월 ${base})</td></tr>
+      <tr${w?"":' class="sum"'}><td>${w?"비준분 ":""}시점수정치</td><td><b>${won1(z.adj)} ÷ ${won1(z.raw)} ≒ ${tc.toFixed(5)}</b></td></tr>
+      ${w?`<tr><td>전세환산분 시점수정치</td><td>${r.ti.t0.toFixed(5)} (전세 수집기간 ${WINTXT(RENT_INDEX.win)}의 월별 지수 평균 → 기준월)</td></tr>
+      <tr class="sum"><td>적용 시점수정치</td><td><b>${tc.toFixed(5)}<sup>${(1-w).toFixed(1)}</sup> × ${r.ti.t0.toFixed(5)}<sup>${w.toFixed(1)}</sup> ≒ ${r.t.toFixed(5)}</b> (§5의 가중과 같은 지수)</td></tr>`:""}`)}${foot}`;
+}
 function timeAdj(c){
   const x = typeof TIME_INDEX!=="undefined" && TIME_INDEX.r[regKey(c.addr)];
   return x ? {t:x[0], region:x[1].replace(/>/g," › "), deal:x[2], base:x[3]} : null;
@@ -1240,7 +1326,7 @@ function rentCheck(c,area,bi,r){
   const t=(c.addr||"").trim().split(/\s+/); if(t.length<3) return null;
   const rk=regKey(c.addr), j=RENT_INDEX.c[`${rk}|${t[t.length-2]}|${t[t.length-1]}`], g=RENT_INDEX.g[rk];
   if(!j||!g) return null;
-  const k=(r.t||1)*c.fadj[bi]*area*(1-r.wear), ju=j[0]*1e4;
+  const k=(r.told||r.t||1)*c.fadj[bi]*area*(1-r.wear), ju=j[0]*1e4;   // 전세 자료는 전세 수집기간의 지수로 보정
   const v=x=>Math.round(ju/x*k/1e6)*1e6;
   const mid=v(g[0]);
   return {ju, n:j[1], ratio:g[0], gn:g[1], q1:g[2], q3:g[3], mid, lo:v(g[3]), hi:v(g[2]), gap:(r.mid-mid)/mid, region:rk,
@@ -1256,26 +1342,37 @@ function ymDot(s){ return s ? `${s.slice(0,4)}.${s.slice(4,6)}` : ""; }  // 선�
      (RENT_INDEX.bt)을 그대로 쓴다 — 비준 단독 9.10% → 조정 후 6.33%. 공공임대(lh)는 제외. */
 function lotKey(c){ const t=(c.addr||"").trim().split(/\s+/);   // 24·25번 색인 키와 같은 규칙
   return t.length>=3 ? `${regKey(c.addr)}|${t[t.length-2]}|${t[t.length-1]}` : ""; }
+/* 반환 t = 그 단가(au)에 맞는 시점수정치.
+     t0: 옛 수집기간 자료용 — 지역 지수의 기준월 ÷ 수집기간 평균(time_index.js)
+     tc: 최근 12개월 실거래로 갱신된 단가용 — 거래별 시점수정의 실효치(없으면 t0)
+   tk = 어떤 방식인지: own(자체 최근거래) · old(자체, 옛 수집기간 평형) · comps/mix(갱신된 사례단가) · region(옛 방식) */
 function baseUnit(c,rec){
-  if(c.hasT) return {au:(rec&&rec.u)||c.unit};
+  const T0=timeAdj(c), t0=T0?T0.t:1, tc=c.tOwn||t0;
+  if(c.hasT){
+    if(rec&&rec.u&&!rec.t) return {au:rec.u, t:t0, tk:c.tr?"old":"region"};
+    return rec&&rec.u ? {au:rec.u, t:rec.t, tk:"own"} : {au:c.unit, t:tc, tk:c.tr?"own":"region"};
+  }
   const R=typeof RENT_INDEX!=="undefined"&&RENT_INDEX, key=lotKey(c);
   // 이 단지 분양권 전매 실거래는 본건 자체의 거래사례다 — 인근 비준·전세환산보다 앞선다
   const P=typeof PRESALE_INDEX!=="undefined"&&PRESALE_INDEX, p=P&&!c.lh&&c.unit&&P.c[key];
   // 그 평형이 3건 이상 거래됐으면 평형별 중위를, 아니면 단지 전체 중위를 쓴다(소형일수록 ㎡단가가 높다)
   const pm=p&&rec&&(p[3]||[]).find(x=>Math.abs(x[0]-rec.a)<0.5&&x[2]);
-  if(p) return {au:(pm?pm[2]:p[0])*1e4, pre:{comp:c.unit,n:p[1],an:pm?pm[1]:0,nm:p[2],P}};
+  if(p) return {au:(pm?pm[2]:p[0])*1e4, t:t0, tc, tk:"region", pre:{comp:c.unit,n:p[1],an:pm?pm[1]:0,nm:p[2],P}};
   const j=R&&R.bt&&!c.lh&&c.unit&&R.c[key], l=j&&R.l&&R.l[key];
-  if(!l) return {au:c.unit};
+  if(!l) return {au:c.unit, t:tc, tc, tk:c.cz?"comps":"region"};
   const ju=j[0]*1e4, uj=ju/l[0], w=R.bt.w;
-  return {au:Math.pow(c.unit,1-w)*Math.pow(uj,w), mix:{comp:c.unit,ju,jn:j[1],lr:l[0],near:l[1],uj,w,bt:R.bt}};
+  // 비준분은 tc, 전세환산분은 전세 수집기간의 t0 — 가중이 지수이므로 시점수정치도 같은 지수로 합친다
+  return {au:Math.pow(c.unit,1-w)*Math.pow(uj,w), t:Math.pow(tc,1-w)*Math.pow(t0,w), tc, tk:c.cz?"mix":"region",
+          mix:{comp:c.unit,ju,jn:j[1],lr:l[0],near:l[1],uj,w,bt:R.bt}};
 }
 function cell(c,area,bi,purp,opt){
   purp = purp || "분양전환"; opt = opt || {ryears:0};
   const f=c.fadj[bi];
-  const ti=timeAdj(c), t=ti?ti.t:1;
   if(f==null||!bandFloors(c)[bi]) return null;   // 저층 단지에 없는 층대는 산정하지 않는다
   const rec=c.areas.find(x=>Math.abs(x.a-area)<0.01)||{};
   const bu=baseUnit(c,rec), au=bu.au, n=rec.n||0;
+  const T0=timeAdj(c), t=bu.t;
+  const ti=T0?{...T0,kind:bu.tk,t0:T0.t}:(bu.tk!=="region"?{region:"",deal:0,base:0,kind:bu.tk,t0:1}:null);
   let band,grade;
   if(c.hasT){
     // 자체 실거래 보유 — 해당 평형 사례 3건 미만이면 산정하지 않는다
@@ -1302,8 +1399,8 @@ function cell(c,area,bi,purp,opt){
   const dir=PURPOSE_DIR[purp]!==undefined?PURPOSE_DIR[purp]:0;
   const favorable = dir<0?lo:(dir>0?hi:mid);
   const adverse   = dir<0?hi:(dir>0?lo:mid);
-  return {est:mid,mid,lo,hi,band,grade,n,unit:au*t*f,t,ti,proxy:!c.hasT,wear,dir,favorable,adverse,
-          au, mix:bu.mix, pre:bu.pre, unitComp:((bu.mix||bu.pre||{}).comp||au)*t*f};   // unitComp: 전세 조정 전(비준만)의 적용단가
+  return {est:mid,mid,lo,hi,band,grade,n,unit:au*t*f,t,ti,told:T0?T0.t:1,proxy:!c.hasT,wear,dir,favorable,adverse,
+          au, mix:bu.mix, pre:bu.pre, unitComp:((bu.mix||bu.pre||{}).comp||au)*(bu.tc||t)*f};   // unitComp: 전세 조정 전(비준만)의 적용단가
 }
 
 let LAST_OPT={ryears:0,lease:"10년",bcost:0,initPrice:0};
@@ -1461,8 +1558,11 @@ function detail(area,bi,purp,ltv){
         <div class="why-b">${c.hasT
           ? `대상 단지에서 3요건(사정보정 가능·시점수정 가능·물적 유사성)을 충족하는
              <b>유효거래 ${c.n}건</b>을 채택하였다. 계약해제·직거래는 사정보정 대상으로 제외하였다.
-             개별 거래의 일자·층·금액은 국토교통부 실거래가 공개시스템이 단지·평형 단위로만
-             제공하므로, 본 표는 <b>평형별 집계(거래건수·㎡단가 중위값)</b>로 제시한다.`
+             ${c.tr?`거래는 <b>최근 12개월(${WINTXT(TRADE_INDEX.win)})</b> 신고분이다(${TRADE_INDEX.at} 수집). 아래 표는
+             평형별 집계(거래건수·㎡단가 중위값)이고, 그 아래에 가장 최근 계약을 신고된 그대로 적는다.
+             평형별 단가는 기준시점에 가까운 거래로 낸다(최근 3개월 3건 이상 → 6개월 → 12개월, 근거는 §3).`
+             :`이 단지는 최근 12개월 거래가 3건 미만이어서 이전 수집기간(${WINTXT(TIME_INDEX.win)})의
+             <b>평형별 집계(거래건수·㎡단가 중위값)</b>로 제시한다.`}`
           : `<b style="color:var(--gold)">대상 단지에 거래사례가 없다.</b> 실무기준 [400-3.3.1.2] 제3호의
              <b>"위치적 유사성이나 물적 유사성이 있어 가치형성요인의 비교가 가능한 사례"</b>에 따라
              반경 3km 내 인근 단지 ${cases.length}곳을 선정하였다.
@@ -1474,6 +1574,7 @@ function detail(area,bi,purp,ltv){
               <td>${Math.round(x.u/1e4).toLocaleString()}만</td><td><b>${eok(Math.round(x.b/1e6)*1e6)}</b></td></tr>`).join("")}
             </tbody>
           </table>
+          ${recentTrades(c,area)}
           <div style="font-size:12.5px;color:var(--gray-700);margin-top:6px">
             ${c.hasT?`음영은 대상 평형이다. 기준단가는 대상 평형의 ㎡단가 중위값을 채택하되,
               해당 평형 표본이 부족하면 단지 전체 중위값으로 보완한다.`
@@ -1481,7 +1582,7 @@ function detail(area,bi,purp,ltv){
           </div></div></div>
 
       <div class="why"><div class="why-h"><span class="n">3</span>시점수정 — [400-3.3.1.4]</div>
-        <div class="why-b">${r.ti?`
+        <div class="why-b">${r.ti&&r.ti.kind!=="region"?timeWhy(c,area,r):r.ti?`
           사례 수집기간(${TIME_INDEX.win.replace(/(\d{4})(\d{2})/g,"$1.$2")})의 가격을
           기준시점 현재로 끌어올리기 위해 <b>한국부동산원 아파트 매매가격지수</b>를 적용하였다.
           <table class="mini" style="margin-top:8px">
