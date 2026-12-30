@@ -66,6 +66,9 @@ HUB = "https://apis.data.go.kr/1613000/BldRgstHubService/getBrExposPubuseAreaInf
 _RATE_LK = threading.Lock()
 _last_call = [0.0]
 MIN_GAP = 0.45   # 실측 안전값(0.5s는 8/8 성공, 1.0s 간격도 앞선 부하가 안 식으면 실패)
+MAXP = 400            # 쪽당 100행 → 4만 행. 예전 90쪽 상한은 1,000세대급 대단지 172곳(임대 134곳)을 통째로 버렸다
+RESERVE = 1500        # 앱의 클릭 조회가 같은 키·같은 일일한도를 쓴다. 배치가 다 쓰면 그날 앱 조회가 전부 막힌다
+HOLD = [False]        # 오늘 남은 한도로는 다음 단지를 끝까지 못 받는다 → 배치 종료
 QUOTA_LEFT = [None]   # 응답 헤더 X-RateLimit-Remaining(일일 10,000건 중 잔여). 0이면 진짜 한도 소진
 def rate_limited_get(url, params, timeout):
     # 12.16 실측: 실패의 대부분은 한도가 아니라 서버 일시오류(503 SERVICETIMEOUT_ERROR, 본문이
@@ -142,6 +145,16 @@ if os.path.exists(CKPT):
 
 KEY = lambda c: f"{c.get('nm','')}|{c.get('umd','')}|{c.get('addr','')}"
 
+# 예전 90쪽 상한에 걸려 제외(False)됐던 대단지를 한 번만 되살린다. 근거는 조회 로그의 "80p 진행중" 단지명.
+if not APPLY_ONLY and not done.get("__requeue90__"):
+    _big = set(re.findall(r"\.\.\.(.+?) 페이지네이션 80p", io.open(LOG.name, encoding="utf-8", errors="replace").read()))
+    _n = 0
+    for c in targets:
+        if c["nm"] in _big and done.get(KEY(c)) is False:
+            done[KEY(c)] = None; _n += 1
+    done["__requeue90__"] = 1
+    P(f"90쪽 상한으로 제외됐던 대단지 {_n}건을 재조회 대상으로 되돌림")
+
 def kakao_bcode(addr):
     try:
         r = requests.get("https://dapi.kakao.com/v2/local/search/address.json",
@@ -168,7 +181,7 @@ errs = collections.Counter()
 STREAK = [0]   # 연속 한도오류 수. 일일한도 소진 뒤엔 남은 수천 건을 헛돌며 실패 처리하므로 멈춘다(11.09 실행: 5,000건 낭비)
 def work(c):
     k = KEY(c)
-    if STREAK[0] >= 30 or QUOTA_LEFT[0] == 0:
+    if STREAK[0] >= 30 or QUOTA_LEFT[0] == 0 or HOLD[0]:
         return
     if done.get(k) is not None:
         # None = 일시 실패(API·한도) → 재시도. False = 대장을 받아봤지만 쓸 실측이 없음(확정) → 스킵.
@@ -190,9 +203,7 @@ def work(c):
     bc = str(bc)
     rows, total = [], None
     try:
-        for page in range(1, 91):   # 최대 관측 totalCount 8,046건(81페이지) 커버. 60이면
-                                     # 그보다 큰 단지가 페이지 중간에 잘려 K-APT 세대수
-                                     # 검증에서 자동 기각된다(안전하지만 커버리지 손실).
+        for page in range(1, MAXP + 1):
             if page % 20 == 0:
                 P(f"    ...{c['nm']} 페이지네이션 {page}p 진행중 (누적 {len(rows)}건)")
             r = rate_limited_get(HUB, {"serviceKey": BKEY, "sigunguCd": bc[:5],
@@ -202,14 +213,17 @@ def work(c):
             if total is None:
                 total = int(body.get("totalCount") or 0)
                 if not total: break
+                if total > MAXP * 100:   # 첫 쪽의 totalCount로 판정 — 예전엔 90쪽을 다 받고서야 버렸다
+                    with _lk: done[k]=False; stat["대장4만행초과"]+=1
+                    return
+                if QUOTA_LEFT[0] is not None and QUOTA_LEFT[0] - total / 100 < RESERVE:
+                    HOLD[0] = True       # 미처리로 남긴다(done 기록 없음) — 내일 한도가 차면 처음부터 받는다
+                    return
             it = (body.get("items") or {}).get("item") or []
             if isinstance(it, dict): it = [it]
             if not it: break
             rows += it
             if len(rows) >= total: break
-        else:   # 90쪽을 다 받고도 남는 초대형 단지 — 매일 90회를 다시 쓰지 않게 제외(앱의 클릭 조회가 받는다)
-            with _lk: done[k]=False; stat["대장90쪽초과"]+=1
-            return
         if total and len(rows) < total:   # 중간 쪽이 비어 일부만 받음 — 성공으로 저장하면 평형이 빠진 채 반영된다
             raise IOError("대장 일부만 수신")
     except Exception as e:
@@ -253,8 +267,8 @@ with ThreadPoolExecutor(max_workers=1) as ex:   # 레이트리미터가 직렬�
                 snap = dict(done)
             dump_json(CKPT, snap)
             P(f"  진행 {i+1}/{len(targets)}  오늘 잔여한도 {QUOTA_LEFT[0]}  {dict(stat)}")
-            if QUOTA_LEFT[0] == 0:
-                P("  !! 일일한도(10,000건) 소진 — 내일 다시 실행하면 이어서 받는다"); break
+            if QUOTA_LEFT[0] == 0 or HOLD[0]:
+                P(f"  !! 오늘 한도 소진(앱 조회용 {RESERVE}건 남김) — 내일 다시 실행하면 이어서 받는다"); break
             if errs:
                 P(f"     오류 상위: {dict(collections.Counter(errs).most_common(3))}")
 

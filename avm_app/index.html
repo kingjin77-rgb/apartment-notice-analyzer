@@ -831,18 +831,24 @@ async function fetchExpos(bcode, addr, onProg){
              + `?serviceKey=${encodeURIComponent(DATA_GO_KR)}&sigunguCd=${bcode.slice(0,5)}`
              + `&bjdongCd=${bcode.slice(5)}&bun=${bun}&ji=${ji}&_type=json&numOfRows=100`;
   let all=[], total=null;
-  for(let page=1; page<=60; page++){
+  for(let page=1; page<=400; page++){   // 배치(22번)와 같은 상한: 400쪽 = 4만 행
     const r = await fetch(base+"&pageNo="+page);
     if(!r.ok) throw new Error("건축물대장 HTTP "+r.status);
     const b = (await r.json())?.response?.body;
     if(!b) throw new Error("건축물대장 응답 형식 오류");
-    if(total===null){ total = +(b.totalCount||0); if(!total) throw new Error("대장에 해당 지번 자료 없음"); }
+    if(total===null){
+      total = +(b.totalCount||0);
+      if(!total) throw new Error("대장에 해당 지번 자료 없음");
+      if(total>40000) throw new Error(`대장 ${total.toLocaleString()}건 — 조회 범위(4만 건) 초과`);
+    }
     let it = b.items?.item || [];
     if(!Array.isArray(it)) it=[it];
     all = all.concat(it);
     if(onProg) onProg(all.length, total);
     if(!it.length || all.length>=total) break;
   }
+  // 일부만 받은 대장으로 평형을 정하면 빠진 평형이 생긴다 — 전부 받았을 때만 쓴다
+  if(all.length<total) throw new Error(`건축물대장 일부만 수신 (${all.length.toLocaleString()}/${total.toLocaleString()}건) — 채택하지 않음`);
   return all;
 }
 
