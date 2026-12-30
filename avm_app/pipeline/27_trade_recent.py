@@ -211,17 +211,50 @@ def build(rk, rows):
         return rs, 12
     ba = collections.defaultdict(list)
     for r in keep: ba[round(r[4], 2)].append(r)
-    areas = []
+    areas, few = [], []
     for a, rs in ba.items():
-        if len(rs) < 3: continue
-        use, m = pick(rs)
-        areas.append([a, len(use), round(U(use) / 1e3), round(UA(use) / 1e3), m])
-    areas = sorted(areas, key=lambda x: -x[1])[:8]
+        use, m = pick(rs) if len(rs) >= 3 else (rs, 12)
+        (areas if len(rs) >= 3 else few).append([a, len(use), round(U(use) / 1e3), round(UA(use) / 1e3), m])
+    # 1~2건뿐인 평형도 싣는다(건수 그대로) — 앱이 "3건 미만 평형"을 산정할 때 쓰는 근거다(아래 xs_eval)
+    areas = sorted(areas, key=lambda x: -x[1])[:8] + sorted(few, key=lambda x: -x[1])[:6]
     last = [[ymd(r), round(r[4], 2), r[5], r[6]] for r in sorted(keep, key=ymd, reverse=True)[:6]]
     use, m = pick(keep)
     return [len(keep), len(rows), round(U(use) / 1e3), round(UA(use) / 1e3),
             min(map(ymd, keep)), max(map(ymd, keep)), areas, last, m]
 
+# 거래 3건 미만 평형을 무엇으로 산정할 때 얼마나 맞는가 — 3건 이상 거래된 평형을 가려 놓고 맞혀 본다.
+#   near10/near30/far: 같은 단지에서 면적이 가장 가까운 평형(3건 이상)의 단가 — 면적차 10% 이내 / 30% 이내 / 초과
+#   few2/few1: 그 평형의 가장 최근 2건 평균 / 1건으로 나머지 거래의 중위 맞히기
+#   cx: 3건 이상인 다른 평형이 없을 때 단지의 나머지 거래 전체 중위
+# 앱은 이 오차 중위를 그대로 변동폭으로 쓴다(숫자를 코드에 적지 않는다).
+XS = collections.defaultdict(list)
+def xs_eval(rk, rows):
+    keep = mad_keep(rows, lambda r: r[5] / r[4])
+    if len(keep) < 3: return
+    V = lambda r: r[5] * 1e4 / r[4] * tfac(rk, r[0])
+    M = lambda rs: statistics.median(map(V, rs))
+    ba = collections.defaultdict(list)
+    for r in keep: ba[round(r[4], 2)].append(r)
+    q = {a: rs for a, rs in ba.items() if len(rs) >= 3}
+    def pick(rs):
+        for k in (3, 6):
+            x = [r for r in rs if r[0] >= YMS[-k]]
+            if len(x) >= 3: return x
+        return rs
+    for a, rs in q.items():
+        truth = M(pick(rs))
+        ob = {b: x for b, x in q.items() if b != a}
+        if ob:
+            b = min(ob, key=lambda b: abs(b - a)); rel = abs(b - a) / a
+            XS["near10" if rel <= .1 else "near30" if rel <= .3 else "far"].append(M(pick(ob[b])) / truth - 1)
+        else:
+            oth = [r for r in keep if round(r[4], 2) != a]
+            if len(oth) >= 3: XS["cx"].append(M(pick(oth)) / truth - 1)
+        if len(rs) >= 5:
+            s = sorted(rs, key=lambda r: (r[0], r[7]), reverse=True); t2 = M(s[2:])
+            XS["few2"].append((V(s[0]) + V(s[1])) / 2 / t2 - 1); XS["few1"].append(V(s[0]) / t2 - 1)
+
+promo = []     # (기록, 색인값) — 거래 0건이던 단지에 최근 자체 거래가 생긴 곳
 for code, months in raw.items():
     rk = code2reg.get(code)
     if not rk: stat["지역 미연결 시군구"] += 1; continue
@@ -233,6 +266,7 @@ for code, months in raw.items():
     for (dong, nm), rows in grp.items():
         for jb in {r[2] for r in rows}: perlot[f"{dong}|{jb}"] += 1
     for (dong, nm), rows in grp.items():
+        xs_eval(rk, rows)
         e = build(rk, rows)
         if not e: stat["거래 3건 미만 단지"] += 1; continue
         e.insert(8, nm)       # [.., 최근계약, 신고 단지명, 단지 단가에 쓴 개월수]
@@ -245,10 +279,14 @@ for code, months in raw.items():
             z = [c for c in cand if norm(c["nm"]) == norm(nm)]
             if not z and len(norm(nm)) >= 4:
                 bn = byname.get((rk, dong, norm(nm)), [])
-                if len({lot(c["addr"]) for c in bn}) == 1: z = [c for c in bn if not c.get("hasT")] or bn
-            # 승격은 아직 하지 않는다: 자체 실거래 단지는 "평형별 3건 미만이면 산정하지 않는다"는 규칙이라
-            # 거래 없는 평형의 추정이 사라진다. 건수만 세어 두고 인근 비준(갱신된 사례단가)을 유지한다.
-            if z: stat["거래 0건 단지에 최근 자체 거래 3건 이상(미적용, 비준 유지)"] += 1; continue
+                # 그 이름에 실거래 기록이 이미 있으면 올리지 않는다(같은 단지의 실거래 기록이 따로 있다)
+                if len({lot(c["addr"]) for c in bn}) == 1 and not any(c.get("hasT") for c in bn): z = bn
+            # 자체 실거래 단지로 올린다(색인값 11번째 = 건축년도. 앱은 hasT가 아닌 기록에 c 색인이 있으면 승격으로 본다).
+            # 거래 없는 평형은 앱이 같은 단지의 가까운 평형 거래로 산정한다(xs) — 인근 단지 비준보다 오차가 작다.
+            if z:
+                yrs = [r[8] for r in rows if r[8]]
+                e = e + [str(statistics.mode(yrs)) if yrs else ""]
+                hit = z; promo += [(c, e) for c in z]
         if not hit: stat["data.js에 대응 단지 없음"] += 1; continue
         for c in hit:
             if id(c) not in ent or ent[id(c)][0] < e[0]: ent[id(c)] = e
@@ -292,6 +330,11 @@ for c in data:
 P("적용:", dict(cov)); P("제외:", dict(stat))
 
 # 점검: 옛 단가(×옛 시점수정) 대비 새 단가(거래별 시점수정)
+if promo:   # 인근 비준이 실제로 얼마나 맞았나: 승격 단지의 옛 비준단가(×옛 시점수정) ÷ 새 자체 실거래 단가
+    pr = sorted(abs(c["unit"] * t_old(reg_key(c["addr"])) / (e[3] * 1e3) - 1) for c, e in promo if c.get("unit") and ent.get(id(c)) is e)
+    if pr: P(f"승격 {len(pr)}곳 — 종전 인근 비준단가와 자체 실거래 단가의 차이: 중위 {statistics.median(pr)*100:.1f}% · 90% {pr[int(len(pr)*.9)]*100:.1f}%")
+xs = {k: {"n": len(v), "e": round(statistics.median(map(abs, v)) * 100, 2), "b": round(statistics.median(v) * 100, 2)} for k, v in XS.items() if len(v) >= 200}
+P("3건 미만 평형 산정 검증(오차 중위 % · 편향 %):", xs)
 rat = sorted(ent[id(c)][3] * 1e3 / (c["unit"] * t_old(reg_key(c["addr"]))) for c in data if c.get("hasT") and id(c) in ent and c.get("unit"))
 q = lambda v, p: v[int(len(v) * p)]
 P(f"자체 실거래 단지 — 새 기준시점 단가 ÷ 옛 기준시점 단가: 5% {q(rat, .05):.3f} · 중위 {q(rat, .5):.3f} · 95% {q(rat, .95):.3f}")
@@ -302,7 +345,7 @@ assert 0.8 < q(rat, .5) < 1.25, "새 단가 중위가 옛 값과 크게 다르�
 
 bt_f = os.path.join(SC, "backtest_recency.json")
 meta = {"win": f"{YMS[0]}~{YMS[-1]}", "win6": f"{YMS[6]}~{YMS[-1]}", "win3": f"{YMS[-3]}~{YMS[-1]}",
-        "bt": json.load(io.open(bt_f, encoding="utf-8")) if os.path.exists(bt_f) else None, "base": BASE, "at": TODAY.isoformat(),
+        "bt": json.load(io.open(bt_f, encoding="utf-8")) if os.path.exists(bt_f) else None, "xs": xs, "base": BASE, "at": TODAY.isoformat(),
         "src": "국토교통부 아파트 매매 실거래가 상세 자료 (계약해제·직거래 제외, 단지별 이상치 제거)"}
 write_text(os.path.join(_APP, "trade_index.js"), (
     "// 27_trade_recent.py 생성 — 수정 금지\nconst TRADE_INDEX=" +

@@ -330,7 +330,7 @@ table.mini{width:100%;border-collapse:collapse;font-size:12.5px}
 <script src="time_index.js?v=20261216"></script>
 <script src="rent_index.js?v=20261230"></script>
 <script src="presale_index.js?v=20261216b"></script>
-<script src="trade_index.js?v=20261230"></script>
+<script src="trade_index.js?v=20261230b"></script>
 <script src="data.js?v=20261230"></script>
 <script>
 const _K = window.AVM_KEYS || {};
@@ -349,14 +349,27 @@ function applyTrades(all){
   if(typeof TRADE_INDEX==="undefined") return;
   for(const c of all){
     const k=lotKey(c); if(!k) continue;
-    const e=c.hasT&&(TRADE_INDEX.c[k]||{})[c.nm], z=!c.hasT&&c.comps&&(TRADE_INDEX.z[k]||{})[c.nm];
+    // 색인값이 11칸(끝 = 건축년도)이면 승격분이다: 거래 0건이던 단지에 최근 자체 거래가 3건 이상 생겼다
+    const E=(TRADE_INDEX.c[k]||{})[c.nm], promo=!c.hasT&&E&&E.length>10;
+    const e=(c.hasT||promo)&&E, z=!e&&!c.hasT&&c.comps&&(TRADE_INDEX.z[k]||{})[c.nm];
     if(e){
       const [n,nRaw,u,ua,from,to,areas,last,nm,m]=e;
+      if(promo){
+        // 자체 실거래 단지로 올린다. 층별효용(fadj)은 인근 단지 값 그대로라 promo로 구분해 적는다.
+        // 공부로 확인된 평형은 남기되 인근 비준단가는 지운다. 확인 안 된(차용·검증 탈락) 평형은 버린다 — 거래된 평형이 실측이다.
+        const keep=c.areaSrc&&c.areaOk!==0;
+        c.hasT=1; c.promo=1; if(!c.yr&&e[10]) c.yr=e[10];
+        c.areas=keep?(c.areas||[]).map(a=>({a:a.a,n:0})):[];
+        if(!keep){ delete c.areaSrc; delete c.areaOk; delete c.areaN; }
+      }
       c.tr={n,from,to,raw:u*1e3,adj:ua*1e3,last,nm,m};
       c.n=n; c.nRaw=nRaw; c.unit=u*1e3; c.tOwn=ua/u; delete c.regRate;
-      const fresh=areas.map(([a,an,au,aa,am])=>({a,n:an,u:au*1e3,ua:aa*1e3,t:aa/au,m:am}));
+      const old=c.areas||[];
+      // 색인의 1~2건 평형은 옛 수집기간에 그 평형이 3건 이상이었으면 쓰지 않는다(옛 값의 표본이 더 크다)
+      const fresh=areas.map(([a,an,au,aa,am])=>({a,n:an,u:au*1e3,ua:aa*1e3,t:aa/au,m:am}))
+        .filter(f=>f.n>=3||!old.some(o=>o.n>=3&&Math.abs(f.a-o.a)<0.01));
       // 최근 12개월 거래가 3건 미만인 평형은 옛 수집기간 값을 그대로 둔다(old — 시점수정도 옛 방식)
-      const stale=(c.areas||[]).filter(o=>!fresh.some(f=>Math.abs(f.a-o.a)<0.01)).map(o=>({...o,old:1}));
+      const stale=old.filter(o=>!fresh.some(f=>Math.abs(f.a-o.a)<0.01)).map(o=>o.u?{...o,old:1}:o);
       c.areas=[...fresh,...stale];
     }else if(z){
       const [u,ua,m,disp]=z;
@@ -1027,7 +1040,9 @@ function gradeBlock(c){
   if(c.hasT) return `<div class="notice" style="margin-top:8px">
     본 산정은 <b>대상 단지 실거래 ${c.n}건</b>${c.tr?`(최근 12개월 ${WINTXT(TRADE_INDEX.win)} 신고분, ${TRADE_INDEX.at} 수집)`
       :typeof TRADE_INDEX!=="undefined"?`(최근 12개월 거래 3건 미만 — 이전 수집기간 ${WINTXT(TIME_INDEX.win)} 신고분)`:""}에 근거한다.
-    ${c.areaSrc==="vworld"?"공급 평형은 세대별 공시가격으로 실측 확인하였다.":""}</div>`;
+    ${c.areaSrc==="vworld"?"공급 평형은 세대별 공시가격으로 실측 확인하였다.":""}
+    ${c.areas.some(a=>a.n<3)&&typeof TRADE_INDEX!=="undefined"&&TRADE_INDEX.xs?"거래 3건 미만 평형은 같은 단지의 가까운 평형 또는 그 평형의 1~2건 거래로 산정하였다(표의 ※).":""}
+    ${c.promo?"층별효용비율은 인근 단지 실거래에서 산출한 값이다.":""}</div>`;
   const mx=baseUnit(c).mix, e=mx?mx.bt.mix:9.4, pr=baseUnit(c).pre;
   const aTxt=c.areaSrc==="presale"?"전용면적은 이 단지 분양권 전매로 실제 거래된 평형이다(거래되지 않은 평형은 빠져 있다)."
             :c.areaSrc?"전용면적은 공부(건축물대장·공시가격)로 확인한 값이다."+areaGapTxt(c)
@@ -1144,7 +1159,7 @@ function renderComplex(){
     </div>
 
     <div class="sect">
-      <h3>층별효용비율 ${c.hasT?"(단지 실거래 실측)":"(인근 단지 실측 평균)"}</h3>
+      <h3>층별효용비율 ${c.hasT&&!c.promo?"(단지 실거래 실측)":"(인근 단지 실측 평균)"}</h3>
       <table class="mini">
         <thead><tr><th>층대</th><th>해당 층</th><th>효용비율</th></tr></thead>
         <tbody>${c.fadj.map((f,i)=>`<tr><td>${BANDS[i][0]}</td>
@@ -1152,7 +1167,7 @@ function renderComplex(){
           <td class="${f==null?'':(f>=1?'pos':'neg')}">${f==null?'—':f.toFixed(3)}</td></tr>`).join("")}</tbody>
       </table>
       <div style="font-size:12.5px;color:var(--gray-700);margin-top:6px">
-        법령에 고시된 층별효용비율이 없으므로 ${c.hasT?"이 단지":"인근 단지"} 실거래를 층수로 회귀하여 산출.
+        법령에 고시된 층별효용비율이 없으므로 ${c.hasT&&!c.promo?"이 단지":"인근 단지"} 실거래를 층수로 회귀하여 산출.
         실무기준 [610-3.1.3]②의 "층별·위치별 효용요인 반영" 요건 충족.
       </div>
     </div>
@@ -1182,7 +1197,7 @@ function renderComplex(){
 
     ${c.rare?`<div class="notice"><b>거래 희소 단지입니다.</b> 유효거래 ${c.n}건으로
       KB시세 산정 요건에 미달할 가능성이 높아, 은행이 감정평가를 의뢰하게 되는 유형입니다.
-      사례 3건 미만 평형은 산정하지 않습니다.</div>`:""}
+      거래 3건 미만 평형은 같은 단지의 가까운 평형·소수 거래로 산정하고 그 사실을 표시합니다.</div>`:""}
   </div>`;
   togglePurpFields();
 }
@@ -1279,6 +1294,21 @@ function recentTrades(c,area){
       <td>${a.toFixed(2)}</td><td>${fl}층</td><td><b>${AMT(amt)}</b></td></tr>`).join("")}</tbody></table>`;
 }
 /* §3 시점수정 — 최근 12개월 실거래로 갱신된 단가(자체 거래 · 사례단지)의 설명. 옛 방식은 호출부에 그대로 있다. */
+/* 거래 3건 미만 평형의 기준단가 설명. 오차 수치는 27번 검증값(TRADE_INDEX.xs) 그대로다. */
+const XSGAP={near10:"면적차 10% 이내",near30:"면적차 10~30%",far:"면적차 30% 초과"};
+function xsLab(c,r){ const x=r.xs, s=x.src;
+  return x.kind==="cx"?`단지 전체 ${c.n}건 중위 단가`:x.kind[0]==="f"?`이 평형 실거래 ${s.n}건의 단가`:`전용 ${s.a.toFixed(2)}㎡ ${s.n}건 중위 단가`; }
+function xsWhy(c,area,r){
+  const x=r.xs, s=x.src, v=x.v;
+  const what=x.kind==="cx"?`3건 이상 거래된 평형이 이 단지에 없어 <b>단지 전체 유효거래 ${c.n}건의 ㎡단가 중위값</b>을 기준단가로 하였다`
+    :x.kind[0]==="f"?`<b>이 평형의 실거래 ${s.n}건</b>의 ${s.n>1?"㎡단가 평균을":"㎡단가를"} 기준단가로 하였다`
+    :`같은 단지에서 면적이 가장 가까운 <b>전용 ${s.a.toFixed(2)}㎡(${s.n}건${s.old?" · 이전 수집기간":""})</b>의 ㎡단가 중위값을 기준단가로 하였다(${XSGAP[x.kind]})`;
+  return `대상 평형(전용 ${area.toFixed(2)}㎡)은 채택 거래가 ${r.n}건으로, 3건에 못 미쳐 평형 자체의 중위값이 성립하지 않는다. 그래서 ${what}.
+    근거는 실측 오차로 골랐다 — 3건 이상 거래된 평형 ${v.n.toLocaleString()}곳을 가려 놓고 같은 방법으로 맞혀 본 결과
+    오차 중위가 <b>${v.e}%</b>였${x.gap?`다(최근 12개월 ${WINTXT(TRADE_INDEX.win)} 실거래). 대상 평형은 거래된 어느 평형과도 면적차가 30%를 넘으므로
+    면적차 30% 초과 평형으로 맞혔을 때의 오차를 적용한 것이다.`:`고(최근 12개월 ${WINTXT(TRADE_INDEX.win)} 실거래), 이 단지에서 쓸 수 있는 근거 가운데 이 값이 가장 작다.`}
+    변동폭은 이 오차와 단지 거래건수 기준 변동폭 중 큰 값으로 한다(§4-2).`;
+}
 function timeWhy(c,area,r){
   const T=TRADE_INDEX, k=r.ti.kind, base=ymDot(T.base), won1=v=>Math.round(v).toLocaleString()+"원";
   const reg=r.ti.region?`<tr><td>적용 지역</td><td>${r.ti.region}</td></tr>`:"";
@@ -1288,7 +1318,7 @@ function timeWhy(c,area,r){
     해당 시군구 지수가 발표되지 않는 지역은 시도 지수를 적용하였다.</div>`;
   const tbl=rows=>`<table class="mini" style="margin-top:8px"><tbody>${reg}${rows}</tbody></table>`;
   if(k==="own"){
-    const rec=c.areas.find(x=>Math.abs(x.a-area)<0.01)||{};
+    const rec=r.xs?r.xs.src:(c.areas.find(x=>Math.abs(x.a-area)<0.01)||{});
     const o=rec.t?{lab:`전용 ${rec.a.toFixed(2)}㎡ ${rec.n}건 — ${MWIN(rec.m)}`,raw:rec.u,adj:rec.ua}:{lab:`단지 전체 — ${MWIN(c.tr.m)}`,raw:c.tr.raw,adj:c.tr.adj};
     return `거래사례는 <b>최근 12개월(${WINTXT(T.win)})</b> 신고분이다. ${RECENCY()}. 거래 하나하나를
       <b>그 거래가 계약된 달의 지수 → 기준월 지수</b>로 고친 뒤 중위값을 취하였다(거래별 시점수정).
@@ -1298,7 +1328,7 @@ function timeWhy(c,area,r){
         <tr class="sum"><td>시점수정치</td><td><b>${won1(o.adj)} ÷ ${won1(o.raw)} ≒ ${r.t.toFixed(5)}</b></td></tr>`)}${foot}`;
   }
   if(k==="old")
-    return `이 평형은 최근 12개월(${WINTXT(T.win)}) 거래가 3건 미만이다. 그래서 <b>이전 수집기간(${WINTXT(TIME_INDEX.win)})의
+    return `${r.xs&&r.xs.kind[0]!=="f"?`기준단가로 쓴 전용 ${r.xs.src.a.toFixed(2)}㎡는`:"이 평형은"} 최근 12개월(${WINTXT(T.win)}) 거래가 3건 미만이다. 그래서 <b>이전 수집기간(${WINTXT(TIME_INDEX.win)})의
       ㎡단가 중위</b>를 쓰고, 그 기간의 월별 지수 평균 대비 기준월 지수로 보정하였다.
       ${tbl(`<tr><td>거래시점 지수</td><td>${r.ti.deal.toFixed(2)} (이전 수집기간 12개월 월별 지수 평균)</td></tr>
         <tr><td>기준시점 지수</td><td>${r.ti.base.toFixed(2)} (${ymDot(TIME_INDEX.base)})</td></tr>
@@ -1365,20 +1395,44 @@ function baseUnit(c,rec){
   return {au:Math.pow(c.unit,1-w)*Math.pow(uj,w), t:Math.pow(tc,1-w)*Math.pow(t0,w), tc, tk:c.cz?"mix":"region",
           mix:{comp:c.unit,ju,jn:j[1],lr:l[0],near:l[1],uj,w,bt:R.bt}};
 }
+/* 자체 실거래 단지에서 거래 3건 미만인 평형의 기준단가 근거 (2026-12-30).
+   예전에는 "산정불가"로 비웠다(평형 54,480개 중 18,772개) — 거래 0건 단지는 인근 비준으로 전 평형을 내면서
+   거래가 있는 단지는 오히려 비는 모순이었다. 같은 단지 안에 근거가 있다:
+     near10/near30/far — 면적이 가장 가까운 3건 이상 평형의 중위(면적차 10% 이내 / 30% 이내 / 초과)
+     few2/few1 — 이 평형의 1~2건,  cx — 3건 이상 평형이 없을 때 단지 전체 중위
+   27번이 3건 이상 평형을 가려 놓고 맞혀 본 오차 중위(TRADE_INDEX.xs)가 가장 작은 근거를 고른다.
+   검증 수치가 없는 근거는 쓰지 않는다(색인이 없으면 예전처럼 산정하지 않는다). */
+function xsPick(c,area,rec){
+  const X=typeof TRADE_INDEX!=="undefined"&&TRADE_INDEX.xs; if(!X) return null;
+  const q=c.areas.filter(x=>x.n>=3&&x.u), opts=[];
+  for(const pool of [q.filter(x=>!x.old), q.filter(x=>x.old)]){     // 최근 12개월 평형 먼저(오차가 같으면 이쪽)
+    const s=pool.reduce((b,x)=>!b||Math.abs(x.a-area)<Math.abs(b.a-area)?x:b,null), rel=s?Math.abs(s.a-area)/area:0;
+    if(s) opts.push({kind:rel<=.1?"near10":rel<=.3?"near30":"far",src:s});
+  }
+  if(rec.u&&rec.n>=1) opts.push({kind:rec.n>=2?"few2":"few1",src:rec});
+  if(!opts.length&&c.unit) opts.push({kind:"cx",src:{}});
+  const o=opts.filter(o=>X[o.kind]).sort((a,b)=>X[a.kind].e-X[b.kind].e)[0];
+  if(!o) return null;
+  // cx인데 거래된 어느 평형과도 면적차가 30%를 넘으면 오차는 '면적차 30% 초과'(far) 쪽을 따른다 — 더 큰 값
+  const gap=o.kind==="cx"&&X.far&&X.far.e>X.cx.e&&!c.areas.some(x=>x.n>=1&&Math.abs(x.a-area)/area<=.3);
+  return {...o,v:X[gap?"far":o.kind],gap};     // v = {n: 검증 표본, e: 오차 중위 %, b: 편향 %}
+}
 function cell(c,area,bi,purp,opt){
   purp = purp || "분양전환"; opt = opt || {ryears:0};
   const f=c.fadj[bi];
   if(f==null||!bandFloors(c)[bi]) return null;   // 저층 단지에 없는 층대는 산정하지 않는다
-  const rec=c.areas.find(x=>Math.abs(x.a-area)<0.01)||{};
-  const bu=baseUnit(c,rec), au=bu.au, n=rec.n||0;
+  const rec=c.areas.find(x=>Math.abs(x.a-area)<0.01)||{}, n=rec.n||0;
+  const xs=c.hasT&&n<3?xsPick(c,area,rec):null;
+  if(c.hasT&&n<3&&!xs) return {na:true,n};
+  const bu=baseUnit(c,xs?xs.src:rec), au=bu.au;
   const T0=timeAdj(c), t=bu.t;
   const ti=T0?{...T0,kind:bu.tk,t0:T0.t}:(bu.tk!=="region"?{region:"",deal:0,base:0,kind:bu.tk,t0:1}:null);
   let band,grade;
   if(c.hasT){
-    // 자체 실거래 보유 — 해당 평형 사례 3건 미만이면 산정하지 않는다
-    if(n<3) return {na:true,n};
     band = c.n>=100?0.028:(c.n>=20?0.038:0.058);
     grade= c.n>=100?5:(c.n>=50?4:(c.n>=20?3:2));
+    // 해당 평형 3건 미만(xs): 변동폭은 그 근거의 실측 오차 중위보다 좁히지 않고, 신뢰등급은 인근 비준과 같은 눈금(2 이하)
+    if(xs){ band=Math.max(band,Math.round(xs.v.e*10)/1000); grade=band<=0.08?Math.min(grade,2):1; }
   }else{
     // 거래 0건 — 인근 유사단지 비준. 지역·개별요인 격차만큼 오차가 커진다
     const k=(c.comps||[]).length;
@@ -1399,7 +1453,7 @@ function cell(c,area,bi,purp,opt){
   const dir=PURPOSE_DIR[purp]!==undefined?PURPOSE_DIR[purp]:0;
   const favorable = dir<0?lo:(dir>0?hi:mid);
   const adverse   = dir<0?hi:(dir>0?lo:mid);
-  return {est:mid,mid,lo,hi,band,grade,n,unit:au*t*f,t,ti,told:T0?T0.t:1,proxy:!c.hasT,wear,dir,favorable,adverse,
+  return {est:mid,mid,lo,hi,band,grade,n,unit:au*t*f,t,ti,told:T0?T0.t:1,proxy:!c.hasT,wear,dir,favorable,adverse,xs,
           au, mix:bu.mix, pre:bu.pre, unitComp:((bu.mix||bu.pre||{}).comp||au)*(bu.tc||t)*f};   // unitComp: 전세 조정 전(비준만)의 적용단가
 }
 
@@ -1407,14 +1461,15 @@ let LAST_OPT={ryears:0,lease:"10년",bcost:0,initPrice:0};
 function matrix(purp,ltv,opt){
   opt = opt||LAST_OPT; LAST_OPT=opt;
   const c=cur, bf=bandFloors(c), isConv=purp==="분양전환";
-  let rows="";
+  let rows="", xsAny=false;
   c.areas.forEach(a=>{
     let tds="";
     c.fadj.forEach((f,bi)=>{
       const r=cell(c,a.a,bi,purp,opt);
+      if(r&&r.xs) xsAny=true;
       tds += (!r||r.na)
         ? `<td class="na">산정불가</td>`
-        : `<td class="c" onclick="detail(${a.a},${bi},'${purp}',${ltv})">${eok(r.mid)}</td>`;
+        : `<td class="c" onclick="detail(${a.a},${bi},'${purp}',${ltv})">${eok(r.mid)}${r.xs?'<sup style="color:var(--gold)">※</sup>':''}</td>`;
     });
     rows+=`<tr><td><b>${a.a.toFixed(2)}</b><span class="sm">${Math.round(a.a/3.3058)}평 · ${a.n}건</span></td>${tds}</tr>`;
   });
@@ -1433,7 +1488,7 @@ function matrix(purp,ltv,opt){
         <tbody>${rows}</tbody>
       </table>
       <div class="tipbox"><b>표의 금액을 클릭</b>하면 산정근거·입주민 관점 참고치와 감정평가 보고서로 이동합니다.
-        ${c.hasT?`<span style="color:var(--gray-700);font-weight:400">(거래 3건 미만 평형은 산정하지 않습니다)</span>`:""}</div>
+        ${xsAny?`<span style="color:var(--gray-700);font-weight:400"><br><b style="color:var(--gold)">※</b> 거래 3건 미만 평형 — 같은 단지의 가까운 평형 또는 그 평형의 1~2건 거래로 산정한 값입니다. 변동폭이 더 넓습니다.</span>`:""}</div>
       <div style="font-size:12px;color:var(--gray-700);margin-top:6px">
         ※ 전용면적(㎡) 기준 표기입니다. <b>네이버부동산 등 포털은 공급면적("84A"식)으로 표기</b>하는
         경우가 많아 숫자가 다르게 보일 수 있습니다 — 전용면적 × 약 1.3~1.35 ≈ 공급면적 환산 참고.</div>
@@ -1515,7 +1570,7 @@ function detail(area,bi,purp,ltv){
 
     <div class="gradeline"><span class="gr">${'<i class="f"></i>'.repeat(r.grade)}${'<i></i>'.repeat(5-r.grade)}</span>
       <span><b>신뢰등급 ${["","매우낮음","낮음","보통","높음","매우높음"][r.grade]}</b>
-      — ${c.hasT?`단지 유효거래 ${c.n}건, 해당 평형 ${r.n}건`
+      — ${c.hasT?`단지 유효거래 ${c.n}건, 해당 평형 ${r.n}건${r.xs?` — 3건 미만이어서 ${xsLab(c,r)}로 산정(§2)`:""}`
         :r.pre?`<b>이 단지 분양권 전매 실거래 ${r.pre.n}건</b> · 등기 후 매매는 0건. 확정 감정가는 감정평가법인 평가 필요`
         :`<b style="color:var(--gold)">자체 거래 0건</b> · 인근 ${(c.comps||[]).length}개 단지 비준
           (최근접 ${c.comps&&c.comps[0]?c.comps[0].d:"—"}m)${r.mix?` + 본건 전세 실거래 ${r.mix.jn}건으로 조정`:""}. 확정 감정가는 감정평가법인 평가 필요`}</span></div>
@@ -1576,8 +1631,7 @@ function detail(area,bi,purp,ltv){
           </table>
           ${recentTrades(c,area)}
           <div style="font-size:12.5px;color:var(--gray-700);margin-top:6px">
-            ${c.hasT?`음영은 대상 평형이다. 기준단가는 대상 평형의 ㎡단가 중위값을 채택하되,
-              해당 평형 표본이 부족하면 단지 전체 중위값으로 보완한다.`
+            ${c.hasT?`${cases.some(x=>x.me)?"음영은 대상 평형이다. ":""}${r.xs?xsWhy(c,area,r):"기준단가는 대상 평형의 ㎡단가 중위값을 채택하였다."}`
              :`각 사례의 ㎡단가에 대상 전용면적을 곱하고 가치형성요인 차이를 보정하여 비준가액을 산출하였다.`}
           </div></div></div>
 
@@ -1618,7 +1672,7 @@ function detail(area,bi,purp,ltv){
         </div></div>
 
       <div class="why"><div class="why-h"><span class="n">4-1</span>층별효용 (실측, 호별요인 중 자동산출분)</div>
-        <div class="why-b">${c.hasT?`이 단지 실거래 ${c.n}건을 층수로 회귀하여 층대별 효용비율을 산출.`:`이 단지는 거래가 없어 인근 비교단지 실거래에서 산출한 층대별 효용비율을 적용.`}
+        <div class="why-b">${c.hasT&&!c.promo?`이 단지 실거래 ${c.n}건을 층수로 회귀하여 층대별 효용비율을 산출.`:`이 단지는 ${c.promo?"거래가 적어 층수 회귀가 성립하지 않으므로":"거래가 없어"} 인근 비교단지 실거래에서 산출한 층대별 효용비율을 적용.`}
           <div class="calc">㎡단가 ${Math.round(r.unit/1e4).toLocaleString()}만 × ${area.toFixed(2)}㎡${r.wear>0?` × (1 − 임대사용마모 ${(r.wear*100).toFixed(1)}%)`:""} = ${won(r.mid)}</div>
           <table class="mini" style="margin-top:6px">
             <thead><tr><th>층대</th><th>효용비율</th></tr></thead>
@@ -1651,7 +1705,9 @@ function detail(area,bi,purp,ltv){
         const wearPct = (r.wear*100).toFixed(1);
         const rawArea = afterFloor*area;
         const bandTierText = c.hasT
-          ? (c.n>=100?`유효거래 100건 이상 — 신뢰등급 5(매우높음), 변동폭 ±2.8%`
+          ? r.xs ? `대상 평형 거래 ${r.n}건(3건 미만) — ${xsLab(c,r)}로 산정하였다. 이 방법의 실측 오차 중위 ${r.xs.v.e}%와
+                    단지 유효거래 ${c.n}건 기준 변동폭 중 큰 값인 ±${(r.band*100).toFixed(1)}%, 신뢰등급 ${r.grade}(§2)`
+          : (c.n>=100?`유효거래 100건 이상 — 신뢰등급 5(매우높음), 변동폭 ±2.8%`
              :c.n>=20?`유효거래 20~99건 — 신뢰등급 3~4, 변동폭 ±3.8%`
              :`유효거래 3~19건 — 신뢰등급 2, 변동폭 ±5.8%`)
           : r.pre ? `본건 분양권 전매 실거래 ${r.pre.n}건 — ${r.pre.n>=20?`같은 방법의 실측 오차 중위 ${r.pre.P.mdape}%를 변동폭으로 하여`:"자체 거래 3~19건 단지와 같은 기준으로"} 변동폭 ±${(r.band*100).toFixed(1)}%, 신뢰등급 ${r.grade} (§5)`
@@ -1684,7 +1740,7 @@ function detail(area,bi,purp,ltv){
             ${mx?`비준단가(§2 인근 사례) &nbsp;<b>${man(mx.comp)}만원/㎡</b><br>
             전세환산단가(§5 본건 전세 ${man(mx.ju)}만 ÷ 인근 전세가율 ${(mx.lr*100).toFixed(1)}%) &nbsp;<b>${man(mx.uj)}만원/㎡</b><br>
             → 시산가액 조정: ${man(mx.comp)}<sup>${(1-mx.w).toFixed(1)}</sup> × ${man(mx.uj)}<sup>${mx.w.toFixed(1)}</sup> (가중 기하평균, §5)<br>`:""}
-            기준단가 ${c.hasT?"(대상 평형 채택거래 중위)":mx?"(비준 · 전세환산 조정)":r.pre?"(본건 분양권 실거래 중위)":"(인근 비준)"} &nbsp;<b>${Math.round(au/1e4).toLocaleString()}만원/㎡</b><br>
+            기준단가 ${c.hasT?(r.xs?`(${xsLab(c,r)} — §2)`:"(대상 평형 채택거래 중위)"):mx?"(비준 · 전세환산 조정)":r.pre?"(본건 분양권 실거래 중위)":"(인근 비준)"} &nbsp;<b>${Math.round(au/1e4).toLocaleString()}만원/㎡</b><br>
             × 시점수정치(②) &nbsp;<b>${t.toFixed(5)}</b><br>
             × 층별효용비율(④) &nbsp;<b>${f.toFixed(3)}</b><br>
             = 적용단가 &nbsp;<b>${Math.round(afterFloor/1e4).toLocaleString()}만원/㎡</b>
@@ -1856,7 +1912,7 @@ function detail(area,bi,purp,ltv){
         <div class="why-b">
           본건은 구분소유 부동산으로서 감칙 제16조에 따라 거래사례비교법을 주방식으로 적용하였다.
           ${c.hasT
-            ? `대상 단지의 유효거래 ${c.n}건에서 대상 평형의 ㎡단가 중위값을 기준단가로 채택하고,`
+            ? `대상 단지의 유효거래 ${c.n}건에서 ${r.xs?`대상 평형 거래가 3건 미만이어서 ${xsLab(c,r)}를`:"대상 평형의 ㎡단가 중위값을"} 기준단가로 채택하고,`
             : r.pre ? `대상 단지에 등기 후 매매사례는 없으나 이 단지 분양권 전매 실거래 ${r.pre.n}건이 있어
                그 ㎡단가 중위값을 기준단가로 채택하고(§5),`
             : `대상 단지에 거래사례가 없어 실무기준 [400-3.3.1.2] 제3호에 따라 인근
@@ -1930,13 +1986,14 @@ function openReport(area,bi,purp,ltv){
 // 평형별 결과는 표로 압축한다.
 function openCombinedReport(purp,ltv){
   const c=cur, opt=LAST_OPT, bf=bandFloors(c), isConv=purp==="분양전환";
-  let rows="";
+  let rows="", xsAny=false;
   c.areas.forEach(a=>{
     let tds="";
     c.fadj.forEach((f,bi)=>{
       const r=cell(c,a.a,bi,purp,opt);
       if(!r||r.na){ tds+=`<td class="na">산정불가</td>`; return; }
-      tds+=`<td class="c"><b>${eok2(r.mid)}</b><span class="sm" style="color:var(--neg)">${r.dir<0?"최저":r.dir>0?"최고":"참고"} ${eok2(r.favorable)}</span></td>`;
+      if(r.xs) xsAny=true;
+      tds+=`<td class="c"><b>${eok2(r.mid)}${r.xs?"※":""}</b><span class="sm" style="color:var(--neg)">${r.dir<0?"최저":r.dir>0?"최고":"참고"} ${eok2(r.favorable)}</span></td>`;
     });
     rows+=`<tr><td><b>${a.a.toFixed(2)}</b><span class="sm">${Math.round(a.a/3.3058)}평 · ${a.n}건</span></td>${tds}</tr>`;
   });
@@ -1969,7 +2026,7 @@ function openCombinedReport(purp,ltv){
     </div>
     ${docCover({title, c, purp, lease:isConv?opt.lease:"", baseDate:TODAY(),
       extraRows:`<tr><th>대상평형</th><td>전용 ${c.areas.map(a=>a.a.toFixed(2)+"㎡").join(" · ")}
-          ${c.hasT?"(실거래로 확인된 평형)":c.areaSrc==="presale"?"(이 단지 분양권 전매로 거래된 평형)":c.areaSrc?"(건축물대장·공시가격 공부로 확인된 평형)"
+          ${c.hasT&&!(c.promo&&c.areaSrc)?"(실거래로 확인된 평형)":c.areaSrc==="presale"?"(이 단지 분양권 전매로 거래된 평형)":c.areaSrc?"(건축물대장·공시가격 공부로 확인된 평형)"
             :'<span style="color:#a8332b">(인근 단지 구성에서 차용 — 대상 단지 실측 아님)</span>'}</td></tr>
         ${c.yr?`<tr><th>준공</th><td>${c.yr}년${c.maxfl?` · 최고 ${c.maxfl}층`:""}</td></tr>`:""}`})}
     <div class="sect" style="margin-top:0">${gradeBlock(c)}</div>
@@ -1993,6 +2050,7 @@ function openCombinedReport(purp,ltv){
       <div style="font-size:12.5px;color:var(--gray-700);margin-top:8px">
         굵은 글씨가 일반(중위) 추정, 아래 작은 <b style="color:var(--neg)">빨간 글씨가 입주민 관점 참고치(최저/최고)</b>다.
         세대별 상세 산정근거(§2~5)는 개별 보고서(표 클릭 → 보고서 보기·저장)에서 확인한다.
+        ${xsAny?`<br>※ 해당 평형의 거래가 3건 미만이어서 같은 단지의 가까운 평형 또는 그 평형의 1~2건 거래로 산정한 값이다. 근거와 실측 오차는 개별 보고서 §2에 적는다.`:""}
       </div>
     </div>
 
