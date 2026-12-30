@@ -287,11 +287,11 @@ table.mini{width:100%;border-collapse:collapse;font-size:12.5px}
       <button data-f="sale">일반분양</button>
       <button data-f="rent">임대</button>
       <button data-f="mix">분양·임대 혼합</button>
-      <button data-f="noT">거래 0건 (감정평가 대상)</button>
+      <button data-f="noT">거래 0건 (AI 감정 대상)</button>
       <button data-f="future">입주 예정</button>
     </div>
     <div class="legend">
-      <i style="background:var(--gold)"></i>거래 0건·희소 — 감정평가 필요<br>
+      <i style="background:var(--gold)"></i>거래 0건·임대·희소 — 누르면 AI 감정<br>
       <i style="background:var(--navy)"></i>실거래 충분<br>
       <i style="background:var(--ink);border-radius:0"></i>점선 = 같은 위치에 단지 여럿(눌러서 선택)<br>
       <span style="color:var(--gray-500);font-size:10px">마커 = 84㎡에 가장 가까운 실거래 평형의 추정가 · 상단 버튼으로 분양/임대 구분</span>
@@ -613,14 +613,17 @@ function gate(c){
   //    있으면 그것이 단지명 정규식(lh)을 이긴다.
   const st=c.saleType||"";
   const pureRental = st? (st==="임대") : !!c.lh;
-  if(pureRental) return {ok:false, level:"none", why:"임대단지 — 매매시세 없음 (감정평가 대상)"};
+  //    그렇다고 감정까지 막으면 안 된다 — 분양전환 감정이 이 앱의 주목적이다. 예전에는 여기서
+  //    "산정 불가"로 끊어 임대 1,363곳 중 감정 가능한 1,188곳을 통째로 막았다(2026-12-30 지적).
+  //    임대단지는 최대 "est": 지도·1차 화면에는 숫자를 내지 않고, 감정 실행 시에만 근거와 함께 낸다.
 
   // 2) 평형이 전부 검증 탈락한 단지는 대상물건 자체가 특정되지 않는다.
   //    단, 평형을 이 단지 분양권 전매 실거래에서 가져온 경우(areaSrc "presale")는 거래로 확인된 평형이다.
   if(c.areaOk===0&&c.areaSrc!=="presale") return {ok:false, level:"none", why:"공급 평형 미확정 — 대상물건 특정 불가"};
 
   // 3) 대상 단지 실거래가 있으면 최상위 근거.
-  if(c.hasT) return {ok:true, level:"full", why:`대상 단지 유효거래 ${c.n}건`};
+  if(c.hasT) return pureRental ? {ok:true, level:"est", why:`임대단지 · 분양전환분 실거래 ${c.n}건`}
+                               : {ok:true, level:"full", why:`대상 단지 유효거래 ${c.n}건`};
 
   // 4) 거래 0건은 인근 비준. 사례 3건 미만은 중위값이 성립하지 않는다.
   const nc=(c.comps||[]).length;
@@ -629,7 +632,7 @@ function gate(c){
   const pre=!c.lh&&c.unit&&typeof PRESALE_INDEX!=="undefined"&&PRESALE_INDEX.c[lotKey(c)];
   if(pre&&(pre[1]>=3||nc>=3)) return {ok:true, level:"est", why:`자체 매매 0건 · 본건 분양권 전매 실거래 ${pre[1]}건`};
   if(nc<3) return {ok:false, level:"none", why:`인근 비교사례 ${nc}건 — 산정 불가 (3건 이상 필요)`};
-  return {ok:true, level:"est", why:`자체 거래 0건 · 인근 ${nc}개 단지 비준`};
+  return {ok:true, level:"est", why:`${pureRental?"임대단지":"자체 거래 0건"} · 인근 ${nc}개 단지 비준`};
 }
 
 // 지도에는 실거래로 확인된 가격만 숫자로 띄운다. 거래이력 없는 단지·임대단지는
@@ -738,7 +741,7 @@ function draw(){
     d.className="pin"+(c.rare?" rare":"")+(isSel?" on":"");
     if(group.length===1){
       const price=pinPrice(c);
-      d.innerHTML=`<div class="bx"><div class="nm">${c.nm}</div><div class="pr">${price||"감정평가 필요"}</div></div><div class="tail"></div>`;
+      d.innerHTML=`<div class="bx"><div class="nm">${c.nm}</div><div class="pr">${price||(gate(c).ok?"눌러서 감정":gate(c).why.split(" — ")[0])}</div></div><div class="tail"></div>`;
       d.onclick=()=>pick(c.id);
     }else{
       // 겹친 핀 — 이름 하나 대신 "여기 N개 단지"로 표시하고 클릭하면 목록에서 고른다.
@@ -1035,9 +1038,9 @@ function renderComplex(){
     <div class="addr">${c.addr}${c.road?` · ${c.road}`:""}</div>
     ${c.aka?`<div class="addr">K-APT 단지명: ${c.aka.join(" · ")}</div>`:""}
     <div class="chips">
-      ${!c.hasT?'<span class="chip gold">실거래 0건 — 감정평가 대상</span>'
+      ${!c.hasT?'<span class="chip gold">실거래 0건 — 인근 사례로 AI 감정</span>'
         :(c.n<20?'<span class="chip gold">거래 희소</span>':'<span class="chip navy">실거래 충분</span>')}
-      ${(c.saleType==="임대"||(!c.saleType&&c.lh))?'<span class="chip gold">임대단지 — 시세 없음</span>':''}
+      ${(c.saleType==="임대"||(!c.saleType&&c.lh))?'<span class="chip gold">임대단지 — 시세 없음 · 감정 실행 시 산정</span>':''}
       ${c.mixed?'<span class="chip gold">분양·임대 혼합</span>':''}
       ${c.future?'<span class="chip gold">입주 예정</span>':''}
       ${c.hasT?`<span class="chip">${c.yr}년 준공</span><span class="chip">유효거래 ${c.n}건</span>`
