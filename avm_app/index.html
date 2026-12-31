@@ -340,7 +340,7 @@ table.mini{width:100%;border-collapse:collapse;font-size:12.5px}
 <script src="time_index.js?v=20261216"></script>
 <script src="rent_index.js?v=20261230b"></script>
 <script src="presale_index.js?v=20261230"></script>
-<script src="trade_index.js?v=20261231"></script>
+<script src="trade_index.js?v=20261231c"></script>
 <script src="data.js?v=20261230b"></script>
 <script>
 const _K = window.AVM_KEYS || {};
@@ -355,6 +355,19 @@ let map=null, ovs=[], selNm=null, filter="all", cur=null;
    (2026-12-30 지적: "최근 실거래가 아니다"). 색인이 있으면 단가·건수·평형별 단가를 최근 값으로 바꾼다.
    색인에는 거래 하나하나를 거래월 지수 → 기준월 지수로 고친 뒤의 중위도 같이 들어 있어,
    그 비(보정 후 ÷ 보정 전)를 이 단지의 시점수정치로 쓴다(t / tOwn). 색인이 없으면 예전 값 그대로다. */
+// 층별효용 출처 서술 — fsrc: own=단지 실거래(같은 평형 대비, 표준값 쪽으로 당김) · std=전국 표준값 · 없음=옛 값(data.js)
+function flWhy(c){
+  const FL=typeof TRADE_INDEX!=="undefined"&&TRADE_INDEX.fl, b=FL&&FL.bt;
+  const bt=b?` 실거래 ${b.n.toLocaleString()}건을 가려 놓고 '평형 단가 × 층별효용'으로 맞혀 본 오차 중위는 층별 보정 없이 ${b.none}%,
+    종전 방식(평형을 가리지 않은 층대 단가 비교) ${b.old}%, 이 방식 ${b["new"]}%다.`:"";
+  if(c.fsrc==="own") return `법령에 고시된 층별효용비율이 없으므로 실거래로 산출하였다. 이 단지 거래마다
+    <b>같은 평형의 단가 중위에 대한 비율</b>을 내어 층대별로 평균하고, 단지 표본이 적은 만큼 전국 표준값 쪽으로 당겨 썼다(표준값 가중 ${FL.k}건).${bt}`;
+  if(c.fsrc==="std") return `법령에 고시된 층별효용비율이 없으므로 실거래로 산출하였다. 이 단지는 ${c.hasT?"층대별로 비교할 거래가 부족하여":"자체 거래가 없어"}
+    <b>전국 실거래의 표준 층대 비율</b>(같은 평형의 단가 중위 대비, 최고 ${+c.maxfl>=15?"15층 이상":"14층 이하"} 단지)을 적용하였다.${bt}`;
+  if(c.fsrc==="none") return `이 단지는 최고층이 공부에서 확인되지 않아 층대를 나눌 수 없다. 층별효용은 적용하지 않았다(1.000).`;
+  return `법령에 고시된 층별효용비율이 없으므로 ${c.hasT&&!c.promo?"이 단지":"인근 단지"} 실거래의 층대별 단가 차이로 산출하였다.`;
+}
+const flTag=c=>c.fsrc==="own"?"(단지 실거래 · 같은 평형 대비)":c.fsrc==="std"?"(전국 실거래 표준값)":c.fsrc==="none"?"(최고층 미확인 — 적용 안 함)":c.hasT&&!c.promo?"(단지 실거래 실측)":"(인근 단지 실측 평균)";
 function applyTrades(all){
   if(typeof TRADE_INDEX==="undefined") return;
   for(const c of all){
@@ -362,6 +375,12 @@ function applyTrades(all){
     // 색인값이 11칸(끝 = 건축년도)이면 승격분이다: 거래 0건이던 단지에 최근 자체 거래가 3건 이상 생겼다
     const E=(TRADE_INDEX.c[k]||{})[c.nm], promo=!c.hasT&&E&&E.length>10;
     const e=(c.hasT||promo)&&E, z=!e&&!c.hasT&&c.comps&&(TRADE_INDEX.z[k]||{})[c.nm];
+    // 층별효용: 같은 평형 안에서 낸 층대 비율(27번). 단지 값이 없으면 전국 표준값 — 최고층 미확인(1 이하)은 옛 값을 둔다.
+    // data.js의 fadj는 평형을 가리지 않은 층대 단가 비교라 보정을 안 하는 것보다도 덜 맞았다(TRADE_INDEX.fl.bt).
+    const FL=TRADE_INDEX.fl, F=FL&&(e||c.hasT)&&(TRADE_INDEX.f[k]||{})[c.nm];
+    if(F){ c.fadj=F.slice(); c.fsrc="own"; }
+    else if(FL&&+c.maxfl>=2){ c.fadj=(+c.maxfl>=15?FL.hi:FL.lo).slice(); c.fsrc="std"; }
+    else if(FL){ c.fadj=[1,null,null,null]; c.fsrc="none"; }   // 예전에는 옛 저층 계수(0.76~0.88 등)를 곱해 낮게 나왔다
     if(e){
       const [n,nRaw,u,ua,from,to,areas,last,nm,m]=e;
       if(promo){
@@ -497,8 +516,9 @@ const FACTOR_LAYERS = [
    {it:"전용률", k:"cx"},
  ]},
  {layer:"호별요인", items:[
-   {it:"층별 효용", k:"auto",
-    f:c=>c.hasT&&!c.promo?"대상 단지 실거래의 층별 가격 차이로 산출 (§4-1)":"인근 비교단지 실거래의 층별 가격 차이를 적용 (§4-1)"},
+   {it:"층별 효용", k:"fl",
+    f:c=>c.fsrc==="none"?"최고층이 확인되지 않아 층대를 나누지 않음 (§4-1)":c.fsrc==="own"?"대상 단지 실거래에서 같은 평형 대비 층대 비율로 산출 (§4-1)":c.fsrc==="std"?"전국 실거래의 표준 층대 비율을 적용 (§4-1)"
+        :c.hasT&&!c.promo?"대상 단지 실거래의 층별 가격 차이로 산출 (§4-1)":"인근 비교단지 실거래의 층별 가격 차이를 적용 (§4-1)"},
    {it:"향별 효용", k:"unit"},
    {it:"위치별 효용(동별 및 라인별)", k:"unit"},
    {it:"전유부분의 면적 및 대지사용권의 크기", k:"auto", f:()=>"㎡단가 × 전용면적 (§4-2)"},
@@ -514,6 +534,7 @@ const FACTOR_LAYERS = [
 function factorStatus(c,x){
   const own=!!c.hasT, g=t=>`<span style="color:var(--gray-700)">${t}</span>`, p=t=>`<span style="color:var(--pos)">${t}</span>`;
   if(x.k==="auto") return p("가액 반영");
+  if(x.k==="fl") return c.fsrc==="none"?g("미적용 1.000"):p("가액 반영");
   if(x.k==="cx") return g(own?"대등 1.000":"사례 선정으로 통제");
   if(x.k==="age") return own?g("대등 1.000"):c.yr?p("연식 보정 반영"):g("미적용");
   if(x.k==="unit") return g("표준 세대 기준 1.000");
@@ -1030,14 +1051,15 @@ const TOPFL=c=>+c.maxfl>=2?+c.maxfl:0;   // 최고층. 1 이하는 출처(K-APT)
 function bandFloors(c){
   const M=+c.maxfl||0;
   if(M<1) return [null,null,null,null];
-  if(M<2) return [[0,0],null,null,null];   // 최고층 미확인 — 층대를 나눌 수 없어 저층 기준 한 칸만 낸다
+  if(M<2) return [[0,0],null,null,null];   // 최고층 미확인 — 층대를 나눌 수 없어 한 칸만 낸다(층별효용 1.000, applyTrades)
   const raw=[[1,Math.max(1,Math.round(M*.18))],
              [Math.max(2,Math.round(M*.18)+1),Math.round(M*.35)],
              [Math.round(M*.35)+1,Math.round(M*.62)],
              [Math.round(M*.62)+1,M]];
   return raw.map(b=> (b[0]>b[1]||b[0]<1||b[1]>M) ? null : b);
 }
-const bandLabel = b => b ? (b[1] ? `${b[0]}~${b[1]}층` : "최고층 미확인") : "해당 없음";
+const bandLabel = b => b ? (b[1] ? (b[0]===b[1] ? `${b[0]}층` : `${b[0]}~${b[1]}층`) : "최고층 미확인") : "해당 없음";
+const bandName = (c,i) => c.fsrc==="none" ? "층 구분 없음" : BANDS[i][0];   // 최고층 미확인 단지는 층별효용을 적용하지 않는다(1.000)
 
 /* 대장 주거 전유 세대수와 K-APT 총세대수가 5% 넘게 다른데도 "실측"으로만 표시되던 단지가 161곳이다
    (배치·클릭 조회 모두 50% 이내면 채택한다). 채택은 유지하되 화면과 보고서에 그 차이를 밝힌다. */
@@ -1066,7 +1088,7 @@ function gradeBlock(c){
       :typeof TRADE_INDEX!=="undefined"?`(최근 12개월 거래 3건 미만 — 이전 수집기간 ${WINTXT(TIME_INDEX.win)} 신고분)`:""}에 근거한다.
     ${c.areaSrc==="vworld"?"공급 평형은 세대별 공시가격으로 실측 확인하였다.":""}
     ${c.areas.some(a=>a.n<3)&&typeof TRADE_INDEX!=="undefined"&&TRADE_INDEX.xs?"거래 3건 미만 평형은 같은 단지의 가까운 평형 또는 그 평형의 1~2건 거래로 산정하였다(표의 ※).":""}
-    ${c.promo?"층별효용비율은 인근 단지 실거래에서 산출한 값이다.":""}</div>`;
+    ${c.promo&&!c.fsrc?"층별효용비율은 인근 단지 실거래에서 산출한 값이다.":""}</div>`;
   const mx=baseUnit(c).mix, e=mx?mx.bt.mix:9.4, pr=baseUnit(c).pre;
   const aTxt=c.areaSrc==="presale"?"전용면적은 이 단지 분양권 전매로 실제 거래된 평형이다(거래되지 않은 평형은 빠져 있다)."
             :c.areaSrc?"전용면적은 공부(건축물대장·공시가격)로 확인한 값이다."+areaGapTxt(c)
@@ -1183,15 +1205,15 @@ function renderComplex(){
     </div>
 
     <div class="sect">
-      <h3>층별효용비율 ${c.hasT&&!c.promo?"(단지 실거래 실측)":"(인근 단지 실측 평균)"}</h3>
+      <h3>층별효용비율 ${flTag(c)}</h3>
       <table class="mini">
         <thead><tr><th>층대</th><th>해당 층</th><th>효용비율</th></tr></thead>
-        <tbody>${c.fadj.map((f,i)=>`<tr><td>${BANDS[i][0]}</td>
+        <tbody>${c.fadj.map((f,i)=>!bf[i]?"":`<tr><td>${bandName(c,i)}</td>
           <td>${bandLabel(bf[i])}</td>
           <td class="${f==null?'':(f>=1?'pos':'neg')}">${f==null?'—':f.toFixed(3)}</td></tr>`).join("")}</tbody>
       </table>
       <div style="font-size:12.5px;color:var(--gray-700);margin-top:6px">
-        법령에 고시된 층별효용비율이 없으므로 ${c.hasT&&!c.promo?"이 단지":"인근 단지"} 실거래를 층수로 회귀하여 산출.
+        ${flWhy(c)}
         실무기준 [610-3.1.3]②의 "층별·위치별 효용요인 반영" 요건 충족.
       </div>
     </div>
@@ -1275,7 +1297,7 @@ const WINTXT=s=>s.replace(/(\d{4})(\d{2})/g,"$1.$2");
 const LOGS=[typeof TRADE_INDEX!=="undefined"?`국토부 실거래가 조회 (최근 12개월 ${WINTXT(TRADE_INDEX.win)}, ${TRADE_INDEX.at} 수집)`:"국토부 실거래가 조회 (2025.09~2026.08)","계약해제·직거래 제외",
  "단지별 MAD 이상치 제거","공부상 공급유형·평형 검증",
  ...(typeof TIME_INDEX!=="undefined"?[`부동산원 아파트 매매가격지수 시점수정 (기준 ${ymDot(TIME_INDEX.base)})`]:[]),
- "층별효용비율 회귀 추정","거래사례비교법 비준가액 산출",
+ "층별효용비율 산출","거래사례비교법 비준가액 산출",
  ...(typeof RENT_INDEX!=="undefined"?["이 단지 전세 실거래 · 인근 전세가율 대조"]:[]),
  ...(typeof PRESALE_INDEX!=="undefined"?["이 단지 분양권 전매 실거래 조회"]:[])];
 function run(){
@@ -1489,6 +1511,7 @@ function matrix(purp,ltv,opt){
   c.areas.forEach(a=>{
     let tds="";
     c.fadj.forEach((f,bi)=>{
+      if(!bf[bi]) return;
       const r=cell(c,a.a,bi,purp,opt);
       if(r&&r.xs) xsAny=true;
       tds += (!r||r.na)
@@ -1507,8 +1530,8 @@ function matrix(purp,ltv,opt){
     <div class="sect" style="margin-top:0">
       <h3>평형 · 층대별 예상 감정평가액</h3>
       <table class="mini mx">
-        <thead><tr><th>전용면적</th>${BANDS.map((b,i)=>
-          `<th>${b[0]}<span class="sm">${bandLabel(bf[i])}</span></th>`).join("")}</tr></thead>
+        <thead><tr><th>전용면적</th>${BANDS.map((b,i)=>bf[i]?
+          `<th>${bandName(c,i)}<span class="sm">${bandLabel(bf[i])}</span></th>`:"").join("")}</tr></thead>
         <tbody>${rows}</tbody>
       </table>
       <div class="tipbox"><b>표의 금액을 클릭</b>하면 산정근거·입주민 관점 참고치와 감정평가 보고서로 이동합니다.
@@ -1530,8 +1553,8 @@ function matrix(purp,ltv,opt){
 function downloadCsv(purp){
   const c=cur, bf=bandFloors(c), q=x=>`"${String(x).replace(/"/g,'""')}"`;
   const rows=[["단지",c.nm],["주소",c.addr],["평가목적",purp],["기준시점",TODAY()],["구분","AI 추정가(원) — 감정평가서 아님"],[],
-    ["전용면적(㎡)","거래건수",...BANDS.map((b,i)=>`${b[0]}(${bandLabel(bf[i])})`)],
-    ...c.areas.map(a=>[a.a.toFixed(2),a.n,...c.fadj.map((f,bi)=>{ const r=cell(c,a.a,bi,purp,LAST_OPT); return !r||r.na?"산정불가":r.mid; })])];
+    ["전용면적(㎡)","거래건수",...BANDS.map((b,i)=>bf[i]?`${bandName(c,i)}(${bandLabel(bf[i])})`:null).filter(Boolean)],
+    ...c.areas.map(a=>[a.a.toFixed(2),a.n,...c.fadj.map((f,bi)=>{ if(!bf[bi]) return null; const r=cell(c,a.a,bi,purp,LAST_OPT); return !r||r.na?"산정불가":r.mid; }).filter(v=>v!==null)])];
   const el=document.createElement("a");
   el.href=URL.createObjectURL(new Blob(["\ufeff"+rows.map(r=>r.map(q).join(",")).join("\r\n")],{type:"text/csv"}));
   el.download=`${c.nm}_AI추정가_${TODAY()}.csv`; el.click(); URL.revokeObjectURL(el.href);
@@ -1563,7 +1586,7 @@ function detail(area,bi,purp,ltv){
 
   document.getElementById("panel").innerHTML=`
   <div class="phead"><h2>${c.nm}</h2>
-    <div class="addr">전용 ${area.toFixed(2)}㎡ · ${BANDS[bi][0]}(${bandLabel(bf[bi])}) · ${purp}${isConv?` · ${opt.lease}`:""}</div></div>
+    <div class="addr">전용 ${area.toFixed(2)}㎡ · ${bandName(c,bi)}(${bandLabel(bf[bi])}) · ${purp}${isConv?` · ${opt.lease}`:""}</div></div>
   <div class="pbody">
     <div class="resv resv2">
       <div class="rc"><div class="l">일 반 (중위) 추 정</div>
@@ -1702,11 +1725,11 @@ function detail(area,bi,purp,ltv){
         </div></div>
 
       <div class="why"><div class="why-h"><span class="n">4-1</span>층별효용 (실측, 호별요인 중 자동산출분)</div>
-        <div class="why-b">${c.hasT&&!c.promo?`이 단지 실거래 ${c.n}건을 층수로 회귀하여 층대별 효용비율을 산출.`:`이 단지는 ${c.promo?"거래가 적어 층수 회귀가 성립하지 않으므로":"거래가 없어"} 인근 비교단지 실거래에서 산출한 층대별 효용비율을 적용.`}
+        <div class="why-b">${flWhy(c)}
           <div class="calc">㎡단가 ${Math.round(r.unit/1e4).toLocaleString()}만 × ${area.toFixed(2)}㎡${r.wear>0?` × (1 − 임대사용마모 ${(r.wear*100).toFixed(1)}%)`:""} = ${won(r.mid)}</div>
           <table class="mini" style="margin-top:6px">
             <thead><tr><th>층대</th><th>효용비율</th></tr></thead>
-            <tbody>${c.fadj.map((f,i)=>`<tr${i===bi?' class="sum"':''}><td>${BANDS[i][0]} (${bandLabel(bf[i])})</td>
+            <tbody>${c.fadj.map((f,i)=>!bf[i]?"":`<tr${i===bi?' class="sum"':''}><td>${bandName(c,i)} (${bandLabel(bf[i])})</td>
               <td class="${f==null?'':(f>=1?'pos':'neg')}">${f==null?'—':f.toFixed(3)}</td></tr>`).join("")}</tbody>
           </table>
           <div style="font-size:12.5px;color:var(--gray-700);margin-top:8px">
@@ -1761,7 +1784,7 @@ function detail(area,bi,purp,ltv){
               <tr><td>③ 지역요인</td><td>1.000</td><td>${c.hasT?"사례가 대상과 동일 단지 내 거래 — 입지가 완전히 같아 격차 없음"
                     :`사례가 인근(최근접 ${c.comps[0].d}m) 별개 단지 — 지역요인 격차는 ④의 신뢰구간 확대로 반영(개별 산출은 미실시)`}</td></tr>
               <tr class="sum"><td>④ 개별요인(층별효용)</td><td>${f.toFixed(3)}</td>
-                  <td>대상 층대 ${BANDS[bi][0]}(${bandLabel(bf[bi])}) — §4-1 표에서 채택</td></tr>
+                  <td>대상 층대 ${bandName(c,bi)}(${bandLabel(bf[bi])}) — §4-1 표에서 채택</td></tr>
             </tbody>
           </table>
           <div class="calc" style="margin-top:8px;line-height:2.0">
@@ -1948,9 +1971,9 @@ function detail(area,bi,purp,ltv){
             : `대상 단지에 거래사례가 없어 실무기준 [400-3.3.1.2] 제3호에 따라 인근
                ${(c.comps||[]).length}개 단지 사례를 선정하여 기준단가를 비준하고,
                ${r.mix?`본건 전세 실거래 ${r.mix.jn}건에 의한 환산가액과 시산가액을 조정한 뒤(§5),`:""}`}
-          실거래 회귀로 산출한 층별효용비율을 적용하였다.
+          실거래에서 산출한 층별효용비율을 적용하였다.
           <div class="calc" style="margin-top:6px">
-            이에 본건 전용 ${area.toFixed(2)}㎡ · ${BANDS[bi][0]}의 예상 감정평가액을
+            이에 본건 전용 ${area.toFixed(2)}㎡ · ${bandName(c,bi)}의 예상 감정평가액을
             <b>일반(중위) ${won(r.mid)}원</b>,
             <b style="color:var(--neg)">입주민 유리 기준 ${won(r.favorable)}원</b>으로 판단한다.
           </div>
@@ -2001,7 +2024,7 @@ function openReport(area,bi,purp,ltv){
     </div>
     ${docCover({title, c, purp, lease:isConv?opt.lease:"", baseDate:TODAY(), result:r,
       extraRows:`<tr><th>대상 전유부분</th><td>공동주택(아파트) 전용 <b>${area.toFixed(2)}㎡</b>
-          (${Math.round(area/3.3058)}평) · ${BANDS[bi][0]} ${bf[bi]&&bf[bi][1]?`<b>${bandLabel(bf[bi])}</b> 중 표준층 기준`:"기준 (최고층 미확인)"}
+          (${Math.round(area/3.3058)}평) · ${bf[bi]&&bf[bi][1]?`${bandName(c,bi)} <b>${bandLabel(bf[bi])}</b> 중 표준층 기준`:"층 구분 없음 (최고층 미확인)"}
           ${c.yr?` · ${c.yr}년 준공(경과 ${new Date().getFullYear()-Number(c.yr)}년)`:""}${TOPFL(c)?` · 최고 ${TOPFL(c)}층`:""}</td></tr>
         <tr><th>비고</th><td style="color:#555">실제 동·호수는 세대별 배치에 따라 층·라인이 달라 개별 확인이
           필요하다. 이 표는 같은 평형·층대에 속하는 전 세대에 공통 적용되는 산정 기준을 표시한다.</td></tr>`})}
@@ -2020,6 +2043,7 @@ function openCombinedReport(purp,ltv){
   c.areas.forEach(a=>{
     let tds="";
     c.fadj.forEach((f,bi)=>{
+      if(!bf[bi]) return;
       const r=cell(c,a.a,bi,purp,opt);
       if(!r||r.na){ tds+=`<td class="na">산정불가</td>`; return; }
       if(r.xs) xsAny=true;
@@ -2073,8 +2097,8 @@ function openCombinedReport(purp,ltv){
     <div class="sect">
       <h3>평형 · 층대별 예상 감정평가액 — 일반(중위) / ${c.rare||!c.hasT?"참고":"입주민유리"}</h3>
       <table class="mini mx">
-        <thead><tr><th>전용면적</th>${BANDS.map((b,i)=>
-          `<th>${b[0]}<span class="sm">${bandLabel(bf[i])}</span></th>`).join("")}</tr></thead>
+        <thead><tr><th>전용면적</th>${BANDS.map((b,i)=>bf[i]?
+          `<th>${bandName(c,i)}<span class="sm">${bandLabel(bf[i])}</span></th>`:"").join("")}</tr></thead>
         <tbody>${rows}</tbody>
       </table>
       <div style="font-size:12.5px;color:var(--gray-700);margin-top:8px">

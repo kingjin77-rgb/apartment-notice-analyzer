@@ -262,6 +262,35 @@ def xs_eval(rk, rows):
             s = sorted(rs, key=lambda r: (r[0], r[7]), reverse=True); t2 = M(s[2:])
             XS["few2"].append((V(s[0]) + V(s[1])) / 2 / t2 - 1); XS["few1"].append(V(s[0]) / t2 - 1)
 
+# ── 층별효용 ─────────────────────────────────────────────────────────────────────────────
+# data.js의 fadj는 "층대별 단가 중위 ÷ 단지 전체 단가 중위"다. 평형마다 ㎡단가가 다른데 평형을 가리지 않고
+# 비교해서, 저층에 소형(㎡단가가 높다)이 많이 거래된 단지는 저층 효용이 1보다 크게 나왔다(15층 이상 8,422곳 중
+# 1,318곳이 저층 > 고층). 앱은 이 값을 '평형 단가'에 곱하므로, 같은 평형 안에서 낸 비율이어야 맞다.
+#   비율 = 거래 단가 ÷ 그 평형(3건 이상)의 단가 중위, 층대별 절사평균(위아래 10%)
+#   단지 값은 표본이 적어 전국 표준값 쪽으로 당긴다: (단지 평균×건수 + 표준값×FL_K) ÷ (건수 + FL_K)
+# 검증(fl_eval): 거래를 시간순으로 번갈아 절반 가리고 '평형 중위 × 층별효용'으로 맞혀 본다 — 보정 없음 / 옛 fadj / 새 값.
+FL_K = 20
+def fl_band(f, M):          # 앱 bandFloors와 같은 경계
+    if f <= max(1, round(M * .18)): return 0
+    if f <= round(M * .35): return 1
+    if f <= round(M * .62): return 2
+    return 3
+def tmean(v, t=.1):
+    v = sorted(v); k = int(len(v) * t); v = v[k:len(v) - k] or v
+    return sum(v) / len(v)
+def fl_ratios(rk, rows, M, need):
+    """층대 → [거래 단가 ÷ 같은 평형 단가 중위]. need건 이상 거래된 평형만 쓴다"""
+    V = lambda r: r[5] / r[4] * tfac(rk, r[0])
+    ba = collections.defaultdict(list)
+    for r in rows: ba[round(r[4], 2)].append(V(r))
+    sm = {a: statistics.median(v) for a, v in ba.items() if len(v) >= need}
+    out = collections.defaultdict(list)
+    for r in rows:
+        a = round(r[4], 2)
+        if a in sm: out[fl_band(r[6], M)].append(V(r) / sm[a])
+    return out, sm
+FLROWS = {}    # id(기록) → (지역, 거래)
+
 promo = []     # (기록, 색인값) — 거래 0건이던 단지에 최근 자체 거래가 생긴 곳
 for code, months in raw.items():
     rk = code2reg.get(code)
@@ -307,7 +336,7 @@ for code, months in raw.items():
                 hit = z; promo += [(c, e) for c in z]
         if not hit: stat["data.js에 대응 단지 없음"] += 1; continue
         for c in hit:
-            if id(c) not in ent or ent[id(c)][0] < e[0]: ent[id(c)] = e
+            if id(c) not in ent or ent[id(c)][0] < e[0]: ent[id(c)] = e; FLROWS[id(c)] = (rk, rows)
 
 # 거래 0건 단지: 사례단지 단가를 최근 값으로 바꿔 비준단가를 다시 낸다(15번과 같은 거리역가중)
 anc = collections.defaultdict(list)
@@ -337,10 +366,51 @@ for c in data:
     zent[id(c)] = [round(idw(rawv) / 1e3), round(idw(adjv) / 1e3), m, disp]
     drift.append(idw(adjv) / (c["unit"] * t0))
 
+# 층별효용: 전국 표준값 → 단지 값(당김) → 검증
+byid = {id(c): c for c in data}
+flr, flall, flev = {}, collections.defaultdict(list), []
+for i, (rk, rows) in FLROWS.items():
+    c = byid[i]; M = int(c.get("maxfl") or 0)
+    if M < 2: continue                                     # 최고층 미확인(1 이하)은 층대를 나눌 수 없다
+    keep = [r for r in mad_keep(rows, lambda r: r[5] / r[4]) if r[6] and r[6] >= 1]
+    rat, _ = fl_ratios(rk, keep, M, 3)
+    flr[i] = rat
+    for b, v in rat.items(): flall[(M >= 15, b)] += v
+    fa = c.get("fadj") or []
+    if c.get("hasT") and len(keep) >= 6 and len(fa) == 4:
+        s = sorted(keep, key=lambda r: (r[0], r[7], r[6], r[5]))
+        flev.append((rk, M, fa, s[::2], s[1::2]))
+FLP = {hi: [round(tmean(flall[(hi, b)]), 4) if flall[(hi, b)] else 1.0 for b in range(4)] for hi in (True, False)}
+fl_of = lambda rat, M: [round((tmean(rat[b]) * len(rat[b]) + FLP[M >= 15][b] * FL_K) / (len(rat[b]) + FL_K), 3) if rat[b] else FLP[M >= 15][b] for b in range(4)]
+P(f"층별효용 표준값(평형 중위 대비, 저·중·중상·고) — 15층 이상 {FLP[True]} · 14층 이하 {FLP[False]} · 단지 {len(flr)}곳")
+# 검증: 표준값도 가린 절반(A)만으로 다시 낸다
+evA, pa = [], collections.defaultdict(list)
+for rk, M, fa, A, B in flev:
+    rat, sm = fl_ratios(rk, A, M, 2)
+    evA.append((rk, M, fa, rat, sm, B))
+    for b, v in rat.items(): pa[(M >= 15, b)] += v
+PA = {hi: [tmean(pa[(hi, b)]) if pa[(hi, b)] else 1.0 for b in range(4)] for hi in (True, False)}
+fle = collections.defaultdict(list)
+for rk, M, fa, rat, sm, B in evA:
+    inv = M >= 15 and all(fa) and fa[0] > fa[3] * 1.03
+    for r in B:
+        a = round(r[4], 2)
+        if a not in sm: continue
+        b = fl_band(r[6], M); act = r[5] / r[4] * tfac(rk, r[0]); pr = PA[M >= 15][b]; n = len(rat[b])
+        new = (tmean(rat[b]) * n + pr * FL_K) / (n + FL_K) if n else pr
+        for k, f in (("none", 1.0), ("old", fa[b] or 1.0), ("new", new)):
+            fle[k].append(abs(sm[a] * f / act - 1))
+            if inv: fle["inv_" + k].append(abs(sm[a] * f / act - 1))
+flbt = {k: round(statistics.median(v) * 100, 2) for k, v in fle.items()}
+flbt["n"], flbt["cx"] = len(fle["none"]), len(evA)
+P("층별효용 검증(가린 거래의 오차 중위 %) —", flbt)
+
 out_c, out_z = collections.defaultdict(dict), collections.defaultdict(dict)
+out_f = collections.defaultdict(dict)
 cov = collections.Counter()
 for c in data:
     k = f"{reg_key(c.get('addr'))}|{lot(c.get('addr'))}"
+    if id(c) in flr: out_f[k][c["nm"]] = fl_of(flr[id(c)], int(c["maxfl"]))
     if id(c) in ent: out_c[k][c["nm"]] = ent[id(c)]; cov["자체 실거래 갱신" if c.get("hasT") else "승격"] += 1
     elif id(c) in zent: out_z[k][c["nm"]] = zent[id(c)]; cov["비준단가 갱신"] += 1
     elif c.get("hasT"): cov["자체 실거래 — 최근 12개월 3건 미만(옛 값 유지)"] += 1
@@ -363,9 +433,10 @@ assert 0.8 < q(rat, .5) < 1.25, "새 단가 중위가 옛 값과 크게 다르�
 
 bt_f = os.path.join(SC, "backtest_recency.json")
 meta = {"win": f"{YMS[0]}~{YMS[-1]}", "win6": f"{YMS[6]}~{YMS[-1]}", "win3": f"{YMS[-3]}~{YMS[-1]}",
-        "bt": json.load(io.open(bt_f, encoding="utf-8")) if os.path.exists(bt_f) else None, "xs": xs, "base": BASE, "at": TODAY.isoformat(),
+        "bt": json.load(io.open(bt_f, encoding="utf-8")) if os.path.exists(bt_f) else None, "xs": xs,
+        "fl": {"k": FL_K, "hi": FLP[True], "lo": FLP[False], "bt": flbt}, "base": BASE, "at": TODAY.isoformat(),
         "src": "국토교통부 아파트 매매 실거래가 상세 자료 (계약해제·직거래 제외, 단지별 이상치 제거)"}
 write_text(os.path.join(_APP, "trade_index.js"), (
     "// 27_trade_recent.py 생성 — 수정 금지\nconst TRADE_INDEX=" +
-    json.dumps({**meta, "c": out_c, "z": out_z}, ensure_ascii=False, separators=(",", ":")) + ";\n"))
+    json.dumps({**meta, "c": out_c, "z": out_z, "f": out_f}, ensure_ascii=False, separators=(",", ":")) + ";\n"))
 P(f"trade_index.js 저장 — 자체 실거래 {sum(map(len, out_c.values()))} · 비준 갱신 {sum(map(len, out_z.values()))}")
