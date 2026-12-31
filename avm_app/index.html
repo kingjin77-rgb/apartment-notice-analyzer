@@ -127,6 +127,7 @@ table.mini{width:100%;border-collapse:collapse;font-size:12.5px}
 .mini td:first-child,.mini th:first-child{text-align:left}
 .mini.wrap td:last-child{white-space:normal;text-align:left}   /* 설명형 표: 좁은 패널에서 잘리지 않게 줄바꿈 */
 .mini tr.sum td{background:var(--navy-soft);font-weight:800;color:var(--navy)}
+.mini tr.grp td{background:var(--paper-alt);font-weight:800;color:var(--navy);text-align:left}
 .mini .sm{font-size:11px;color:var(--gray-700);font-weight:400;display:block}
 .pos{color:var(--pos)} .neg{color:var(--neg)}
 .mx td.c{cursor:pointer;font-weight:700;color:var(--navy)}
@@ -212,7 +213,7 @@ table.mini{width:100%;border-collapse:collapse;font-size:12.5px}
 /* 이하 화면(.pbody) 요소를 문서 톤으로 재정의. 셀렉터 이름은 그대로 두고
    색만 흑백 계열로 바꾼다 — 생성 로직(어떤 값이 들어가는지)은 무관하다. */
 .doc .phead{display:none}                    /* 표지에 이미 표시했으니 패널 헤더는 숨김 */
-.doc .sect{margin-top:22px;page-break-inside:avoid}
+.doc .sect{margin-top:22px}
 .doc .sect>h3{font-size:14px;font-weight:800;color:#1c1c1c;border-bottom:1.5px solid #1c1c1c;
    padding-bottom:6px;margin-bottom:10px;letter-spacing:-.01em}
 .doc .kv th{background:#f4f3ef;color:#333;border:1px solid #999}
@@ -220,6 +221,7 @@ table.mini{width:100%;border-collapse:collapse;font-size:12.5px}
 .doc .mini th{background:#f4f3ef;color:#333;border:1px solid #999}
 .doc .mini td{border:1px solid #999;color:#1c1c1c}
 .doc .mini tr.sum td{background:#e9e7df;color:#1c1c1c;font-weight:800}
+.doc .mini tr.grp td{background:#f4f3ef;color:#1c1c1c}
 .doc .mini .sm{color:#555}
 .doc .chip{background:#fff;border:1px solid #888;color:#333}
 .doc .chip.gold{background:#fff;border:1.4px solid #1c1c1c;color:#1c1c1c;font-weight:800}
@@ -230,7 +232,15 @@ table.mini{width:100%;border-collapse:collapse;font-size:12.5px}
 .doc .resv2 .l{color:#555} .doc .resv2 .v{color:#1c1c1c} .doc .resv2 .r{color:#666}
 .doc .gradeline{background:#f7f6f2;border-left:3px solid #1c1c1c;color:#1c1c1c}
 .doc .gr i{background:#ccc} .doc .gr i.f{background:#1c1c1c}
-.doc .why{border:1px solid #999;margin-top:10px;page-break-inside:avoid}
+.doc .why{border:1px solid #999;margin-top:10px}
+/* 인쇄 쪽나눔: 절은 쪽을 넘겨 이어 쓴다. 예전에는 절(.sect·.why)을 통째로 다음 쪽에 넘겨서
+   쪽의 2/3가 빈 종이로 나왔다(2026-12-31 인쇄본 점검). 제목만 쪽 끝에 남거나 표의 행·계산 상자가
+   쪼개지는 것만 막는다. */
+.doc .why-h,.doc .sect>h3,.doc .mini tr.grp{break-after:avoid}
+.doc tr,.doc .calc,.doc .quote,.doc .gradeline,.doc .notice,.doc-sign{break-inside:avoid}
+.doc .why-b{orphans:3;widows:3}
+/* 보고서 폭에서는 표의 마지막 칸과 계산 상자를 줄바꿈한다 — nowrap이면 인쇄할 때 테두리 밖으로 넘친다 */
+.doc .why-b .mini td:last-child{white-space:normal} .doc .calc{white-space:normal;overflow:visible}
 .doc .why-h{background:#f4f3ef;color:#1c1c1c;border-bottom:1px solid #999}
 .doc .why-h .n{background:#1c1c1c;color:#fff;border-radius:0}
 .doc .why-b{color:#1c1c1c}
@@ -454,49 +464,60 @@ function ageBetween(subjectYear,caseYear){
 function rentalWear(years){ return years>0? Math.min(0.004*years,0.05) : 0; }
 
 // 아파트 가치형성요인 4계층 — 실제 감정평가서 원문 대조(지우감정평가법인 1-230619-301,
-// 청암감정평가사사무소 CA2308-004). modules/appraisal_engine.py APARTMENT_FACTOR_ITEMS와 동일.
-// "자동산출"은 이 앱이 공공API로 직접 계산·반영하는 항목, "확인필요"는 임장 전에는
-// 확정할 수 없는 항목 — 둘을 섞지 않고 항상 구분해 보여준다.
-// 상태 3단계 — "자동산출"을 과대표기하지 않는다(2026-08-06 지적 반영):
-//   auto   = 지금 이 앱이 실제로 계산해서 숫자를 반영하는 항목
-//   linked = 데이터 소스는 확보돼 있으나(K-APT·건축HUB·공고문분석기 등) 아직 이 앱에 안 붙인 항목
-//   manual = 진짜 임장(실지조사) 없이는 확정 불가능한 항목
+// 청암감정평가사사무소 CA2308-004). 항목마다 "이 산정에서 어떻게 다뤘는가"를 적는다.
+// 예전에는 여기에 개발 메모("카카오 검색 — 아직 미연결", "school_distance.py")가 적혀 있어
+// 인쇄한 보고서에 그대로 나갔다(2026-12-31 인쇄본 점검에서 발견).
+//   cx   = 단지 단위 요인. 사례가 대상과 같은 단지면 차이가 없고(대등), 인근 단지 사례면 사례 선정으로 통제한다
+//   age  = 경과연수. 인근 단지 사례일 때만 연식 보정으로 반영한다(§★ 노후도와 같은 조건)
+//   auto = 가액에 직접 반영하는 항목
+//   unit = 동·호를 특정해야 정해지는 항목. 표준 세대 기준이라 격차를 두지 않는다
+//   site = 현장조사로만 확정되는 항목
+// f(c)는 이 단지에서 공부·실거래로 확인된 사실을 한 줄로 돌려준다. 없으면 빈칸 — 지어내지 않는다.
 const FACTOR_LAYERS = [
  {layer:"단지외부요인", items:[
-   {it:"대중교통의 편의성", s:"linked", src:"카카오 지하철/버스정류장 검색 — 아직 미연결"},
-   {it:"교육시설 등의 배치", s:"linked", src:"school_distance.py(카카오 학교 검색) — 이미 만든 모듈, JS 미연결"},
-   {it:"도심지 및 상업·업무시설과의 접근성", s:"linked", src:"카카오 카테고리검색(백화점·마트·병원 등) 거리계산 — 아직 미연결"},
-   {it:"차량이용의 편리성", s:"linked", src:"카카오 IC·간선도로 검색 — 아직 미연결"},
-   {it:"공공시설 및 편익시설과의 배치", s:"linked", src:"카카오 카테고리검색(관공서·주민센터 등) — 아직 미연결"},
-   {it:"자연환경(조망·풍치·경관 등)", s:"manual", note:"로드뷰·스카이뷰로 개별단지 보조판단은 가능(온디맨드), 확정은 임장"},
+   {it:"대중교통의 편의성", k:"cx"},
+   {it:"교육시설 등의 배치", k:"cx"},
+   {it:"도심지 및 상업·업무시설과의 접근성", k:"cx"},
+   {it:"차량이용의 편리성", k:"cx"},
+   {it:"공공시설 및 편익시설과의 배치", k:"cx"},
+   {it:"자연환경(조망·풍치·경관 등)", k:"cx"},
  ]},
  {layer:"단지내부요인", items:[
-   {it:"시공업체의 브랜드", s:"linked", src:"K-APT kaptBcompany로 시공사는 확인되나 브랜드 프리미엄을 가액에 곱하지는 않는다"},
-   {it:"단지내 총세대수 및 최고층수", s:"linked", src:"K-APT 실측값을 개요에 표기 — 다만 세대수·층수를 가액에 직접 반영하지는 않는다"},
-   {it:"건물의 구조 및 마감상태", s:"linked", src:"건축HUB strctCdNm(구조)는 자동가능, 마감재 품질만 임장"},
-   {it:"경과연수에 따른 노후도", s:"linked", src:"준공년은 K-APT로 확보. 연식보정은 지역별 설명력 편차가 커(서울 R²=0.002·세종 0.673) 검증 전까지 미적용"},
-   {it:"단지내 면적구성(대형·중형·소형)", s:"linked", src:"K-APT 구간별 세대수를 사실로 표기 — 가액 보정에는 미반영"},
-   {it:"단지내 통로구조(복도식/계단식)", s:"linked", src:"K-APT codeHallNm 실측값을 개요에 표기 — 가액 보정에는 미반영"},
-   {it:"공용시설의 규모·구성·상태", s:"linked", src:"규모(면적)는 건축HUB 자동가능, 청결·관리상태만 임장"},
-   {it:"전용률", s:"linked", src:"건축HUB 전유/공급면적 비율 계산 — 아직 미연결"},
+   {it:"시공업체의 브랜드", k:"cx"},
+   {it:"단지내 총세대수 및 최고층수", k:"cx",
+    f:c=>[c.units&&`총 ${c.units.toLocaleString()}세대`, TOPFL(c)&&`최고 ${TOPFL(c)}층`].filter(Boolean).join(" · ")},
+   {it:"건물의 구조 및 마감상태", k:"cx"},
+   {it:"경과연수에 따른 노후도", k:"age", f:c=>c.yr?`${c.yr}년 준공 · 경과 ${new Date().getFullYear()-(+c.yr)}년`:""},
+   {it:"단지내 면적구성(대형·중형·소형)", k:"cx",
+    f:c=>{ if(!(c.areaSrc&&c.areaOk!==0&&c.areas&&c.areas.length)) return "";
+      const a=c.areas.map(x=>x.a), lo=Math.min(...a), hi=Math.max(...a);
+      return `건축물대장 전용 ${lo.toFixed(0)}${hi-lo>=1?`~${hi.toFixed(0)}`:""}㎡`; }},
+   {it:"단지내 통로구조(복도식/계단식)", k:"cx", f:c=>c.hallType||""},
+   {it:"공용시설의 규모·구성·상태", k:"cx"},
+   {it:"전용률", k:"cx"},
  ]},
  {layer:"호별요인", items:[
-   {it:"층별 효용", s:"auto", src:"단지 자체거래 층수 회귀 — 이 앱이 유일하게 가액에 직접 곱하는 개별요인이다"},
-   {it:"향별 효용", s:"linked", note:"동단위 추정(building_orientation.py)까지만 가능, 세대 라인별 확정은 임장"},
-   {it:"위치별 효용(동별 및 라인별)", s:"linked", note:"동단위는 연동가능, 라인별은 공시가격 역산 시도(정확도 낮음)"},
-   {it:"전유부분의 면적 및 대지사용권의 크기", s:"auto", src:"㎡단가 × 전용면적으로 가액에 직접 반영"},
-   {it:"내부 평면방식(베이)", s:"linked", src:"분양 당시 입주자모집공고문 첨부 평면도 있으면 공고문분석기로 확인 — 없으면 임장. 포털 평면도 이미지(네이버 등)는 스크래핑 ToS 문제로 미사용"},
-   {it:"베란다의 유무 및 면적의 대소", s:"linked", src:"위와 동일 — 공고문 평면도 첨부시만 가능"},
-   {it:"주차장 등의 유무", s:"linked", src:"K-APT getAphusDtlInfoV4 주차대수 — 이미 확보된 필드, JS 미연결"},
-   {it:"간선도로 및 철도 등에 의한 소음", s:"linked", src:"분양공고문 분석기(이 리포 본 기능, 유의사항 문구 탐지) 또는 카카오로 철도역·간선도로 거리계산 — 아직 이 앱엔 미연결"},
-   {it:"관리상태", s:"manual", note:"관리비 체납·청소상태 등은 방문 확인만 가능"},
+   {it:"층별 효용", k:"auto",
+    f:c=>c.hasT&&!c.promo?"대상 단지 실거래의 층별 가격 차이로 산출 (§4-1)":"인근 비교단지 실거래의 층별 가격 차이를 적용 (§4-1)"},
+   {it:"향별 효용", k:"unit"},
+   {it:"위치별 효용(동별 및 라인별)", k:"unit"},
+   {it:"전유부분의 면적 및 대지사용권의 크기", k:"auto", f:()=>"㎡단가 × 전용면적 (§4-2)"},
+   {it:"내부 평면방식(베이)", k:"unit"},
+   {it:"베란다의 유무 및 면적의 대소", k:"unit"},
+   {it:"주차장 등의 유무", k:"cx",
+    f:c=>c.kaptEnriched&&c.parkingPerHh!=null?`세대당 ${c.parkingPerHh}대${c.parkingTotal?` (총 ${c.parkingTotal.toLocaleString()}대)`:""}`:""},
+   {it:"간선도로 및 철도 등에 의한 소음", k:"unit"},
+   {it:"관리상태", k:"site"},
  ]},
- {layer:"기타요인", items:[{it:"기타 가치에 영향을 미치는 요인", s:"manual", note:"정의상 사전 목록화 불가능한 잔여 항목"}]},
+ {layer:"기타요인", items:[{it:"기타 가치에 영향을 미치는 요인", k:"site"}]},
 ];
-function statusBadge(x){
-  if(x.s==="auto") return '<span style="color:var(--pos)">자동산출 반영</span>';
-  if(x.s==="linked") return '<span style="color:var(--navy)">연동가능(미연결)</span>';
-  return '<span style="color:var(--gold)">확인필요(임장)</span>';
+function factorStatus(c,x){
+  const own=!!c.hasT, g=t=>`<span style="color:var(--gray-700)">${t}</span>`, p=t=>`<span style="color:var(--pos)">${t}</span>`;
+  if(x.k==="auto") return p("가액 반영");
+  if(x.k==="cx") return g(own?"대등 1.000":"사례 선정으로 통제");
+  if(x.k==="age") return own?g("대등 1.000"):c.yr?p("연식 보정 반영"):g("미적용");
+  if(x.k==="unit") return g("표준 세대 기준 1.000");
+  return '<span style="color:var(--gold)">현장조사 사항</span>';
 }
 // 실시간 정밀조사 — 유저 제안(2026-08-06): 4,860개 전체를 배치로 미리 돌리는 대신,
 // 사용자가 특정 단지를 "클릭하는 순간" 카카오 로컬 API로 그 단지만 실시간 조사한다.
@@ -558,27 +579,13 @@ async function runLiveInvestigate(btnEl){
   btnEl.disabled = false; btnEl.textContent = "실시간 정밀조사 다시 실행";
 }
 
-// K-APT 배치보강(enrich_kapt.py, kaptEnriched=true)된 단지는 통로구조·주차장
-// 항목을 "연동가능(미연결)" 대신 실측값과 함께 "자동산출"로 실제로 올려준다.
-function liveFactorOverride(c, x){
-  if(!c || !c.kaptEnriched) return null;
-  if(x.it.includes("통로구조")){
-    return {s:"auto", src:`K-APT 실측: ${c.hallType||"정보없음"}`};
-  }
-  if(x.it.includes("주차장")){
-    return {s:"auto", src:`K-APT 실측: 총 ${c.parkingTotal||0}대 (세대당 ${c.parkingPerHh??"—"}대)`};
-  }
-  return null;
-}
 function factorLayerTable(c){
   return `<table class="mini" style="margin-top:6px">
-    <thead><tr><th>구분</th><th>세부 항목</th><th>반영 상태</th></tr></thead>
-    <tbody>${FACTOR_LAYERS.map(L=>L.items.map((x0,i)=>{
-      const ov = liveFactorOverride(c, x0);
-      const x = ov ? {...x0, ...ov, note:null} : x0;
-      return `<tr>${i===0?`<td rowspan="${L.items.length}" style="vertical-align:top"><b>${L.layer}</b></td>`:""}
-        <td style="white-space:normal;text-align:left">${x.it}${x.src?`<span class="sm" style="display:block;color:var(--gray-500)">${x.src}</span>`:""}${x.note?`<span class="sm" style="display:block;color:var(--gray-500)">${x.note}</span>`:""}</td>
-        <td>${statusBadge(x)}</td></tr>`;
+    <thead><tr><th>세부 항목</th><th>이 산정에서의 처리</th></tr></thead>
+    <tbody>${FACTOR_LAYERS.map(L=>`<tr class="grp"><td colspan="2">${L.layer}</td></tr>`+L.items.map(x=>{
+      const fact=x.f?x.f(c):"";   // 계층을 rowspan 칸으로 두면 인쇄할 때 그 계층이 쪽을 못 넘는다 — 머리행으로 둔다
+      return `<tr><td style="white-space:normal;text-align:left">${x.it}${fact?`<span class="sm" style="display:block;color:var(--gray-500)">${fact}</span>`:""}</td>
+        <td>${factorStatus(c,x)}</td></tr>`;
     }).join("")).join("")}
     </tbody></table>`;
 }
@@ -1019,16 +1026,18 @@ const BANDS=[["저층","1층 ~ 하위18%"],["중층","18~35%"],["중상층","35~
 /* 4구간으로 나누므로 최고층이 낮으면 구간이 겹치거나 뒤집힌다. 예전에는 그대로
    출력해서 "2~0층"·"2~1층" 같은 표기가 445개 단지에서 나왔다. 하한>상한이면
    그 층대는 존재하지 않는 것이므로 null을 돌려 화면에서 빼버린다. */
+const TOPFL=c=>+c.maxfl>=2?+c.maxfl:0;   // 최고층. 1 이하는 출처(K-APT)에 값이 비어 들어온 자리라 모르는 것으로 본다(330곳)
 function bandFloors(c){
   const M=+c.maxfl||0;
   if(M<1) return [null,null,null,null];
+  if(M<2) return [[0,0],null,null,null];   // 최고층 미확인 — 층대를 나눌 수 없어 저층 기준 한 칸만 낸다
   const raw=[[1,Math.max(1,Math.round(M*.18))],
              [Math.max(2,Math.round(M*.18)+1),Math.round(M*.35)],
              [Math.round(M*.35)+1,Math.round(M*.62)],
              [Math.round(M*.62)+1,M]];
   return raw.map(b=> (b[0]>b[1]||b[0]<1||b[1]>M) ? null : b);
 }
-const bandLabel = b => b ? `${b[0]}~${b[1]}층` : "해당 없음";
+const bandLabel = b => b ? (b[1] ? `${b[0]}~${b[1]}층` : "최고층 미확인") : "해당 없음";
 
 /* 대장 주거 전유 세대수와 K-APT 총세대수가 5% 넘게 다른데도 "실측"으로만 표시되던 단지가 161곳이다
    (배치·클릭 조회 모두 50% 이내면 채택한다). 채택은 유지하되 화면과 보고서에 그 차이를 밝힌다. */
@@ -1067,7 +1076,7 @@ function gradeBlock(c){
     <b>이 단지 분양권 전매 실거래 ${pr.n}건</b>의 ㎡단가 중위값으로 산정하였고, 인근 단지 비준은 쓰지 않았다. ${aTxt}
     <div style="margin-top:6px"><b>이 방식의 실측 오차는 중위 ${pr.P.mdape}%다.</b>
       같은 기간에 분양권 전매와 매매가 모두 신고된 ${pr.P.nbt}개 단지에서 분양권 단가와 매매단가를 대조한 결과다.</div>
-    확정 감정가는 감정평가법인의 평가가 필요하다.</div>`;
+    </div>`;
   return `<div class="notice" style="margin-top:8px">
     <b style="color:var(--gold)">본 단지는 자체 매매 실거래가 0건이다.</b>
     반경 2km 내 인근 ${(c.comps||[]).length}개 단지(최근접 ${(c.comps&&c.comps[0]?c.comps[0].d:"—")}m)의
@@ -1080,7 +1089,7 @@ function gradeBlock(c){
       즉 본 추정액이 1억이면 실제는 대략 ${Math.round(10000-e*100).toLocaleString()}만~1억 ${Math.round(e*100)}만 사이일 가능성이 높고,
       그보다 더 벌어질 수도 있다.
     </div>
-    확정 감정가는 감정평가법인의 평가가 필요하다.</div>`;
+    </div>`;
 }
 function areaMixTable(c){
   const b=[["60㎡ 이하",c.area60],["60~85㎡",c.area85],["85~135㎡",c.area135],["135㎡ 초과",c.area136]]
@@ -1106,7 +1115,7 @@ function renderComplex(){
       ${c.future?'<span class="chip gold">입주 예정</span>':''}
       ${c.hasT?`<span class="chip">${c.yr}년 준공</span><span class="chip">유효거래 ${c.n}건</span>`
         :`<span class="chip">비교사례 ${(c.comps||[]).length}곳</span>`}
-      <span class="chip">최고 ${c.maxfl}층</span>
+      ${TOPFL(c)?`<span class="chip">최고 ${TOPFL(c)}층</span>`:""}
     </div>
   </div>
   <div class="pbody">
@@ -1586,9 +1595,9 @@ function detail(area,bi,purp,ltv){
     <div class="gradeline"><span class="gr">${'<i class="f"></i>'.repeat(r.grade)}${'<i></i>'.repeat(5-r.grade)}</span>
       <span><b>신뢰등급 ${["","매우낮음","낮음","보통","높음","매우높음"][r.grade]}</b>
       — ${c.hasT?`단지 유효거래 ${c.n}건, 해당 평형 ${r.n}건${r.xs?` — 3건 미만이어서 ${xsLab(c,r)}로 산정(§2)`:""}`
-        :r.pre?`<b>이 단지 분양권 전매 실거래 ${r.pre.n}건</b> · 등기 후 매매는 0건. 확정 감정가는 감정평가법인 평가 필요`
+        :r.pre?`<b>이 단지 분양권 전매 실거래 ${r.pre.n}건</b> · 등기 후 매매는 0건`
         :`<b style="color:var(--gold)">자체 거래 0건</b> · 인근 ${(c.comps||[]).length}개 단지 비준
-          (최근접 ${c.comps&&c.comps[0]?c.comps[0].d:"—"}m)${r.mix?` + 본건 전세 실거래 ${r.mix.jn}건으로 조정`:""}. 확정 감정가는 감정평가법인 평가 필요`}</span></div>
+          (최근접 ${c.comps&&c.comps[0]?c.comps[0].d:"—"}m)${r.mix?` + 본건 전세 실거래 ${r.mix.jn}건으로 조정`:""}`}</span></div>
 
     ${isConv?`<div class="why" style="margin-top:8px">
       <div class="why-h"><span class="n">★</span>노후도·사용감 (임대 실사용 감가)</div>
@@ -1678,9 +1687,15 @@ function detail(area,bi,purp,ltv){
             바로 이 표에서 구체화된다.</div>
           ${factorLayerTable(c)}
           <div style="font-size:12.5px;color:var(--gray-700);margin-top:8px">
-            <b>자동산출</b>은 공공API로 이 앱이 직접 계산·반영한 항목, <b style="color:var(--gold)">확인필요(임장)</b>은
-            감칙 제10조상 실지조사 없이는 확정할 수 없어 반영하지 않은 항목이다. 확인필요 항목을 채우면
-            방어가능 범위가 더 좁아질 수 있다 — 넓혀지지는 않는다(보수적 산정).
+            ${c.hasT?`채택 사례가 대상과 같은 단지이므로 단지외부·단지내부요인은 사례와 대상 사이에 차이가 없다(대등, 격차율 1.000).
+              가액을 가르는 것은 호별요인이며, 그중 <b>층별 효용</b>과 <b>전유면적</b>을 가액에 반영하였다.`
+            :`대상 단지에 채택할 거래가 없어 인근 단지 사례를 채택하였다. 단지외부·단지내부요인의 차이는 §2의 사례 선정
+              (거리·연식·면적이 가까운 단지)으로 통제하고 항목별 격차율은 두지 않았으며,
+              ${c.yr?"경과연수는 연식 보정으로 반영하였다":"준공년도가 확정되지 않아 연식 보정은 적용하지 않았다"}.
+              호별요인은 <b>층별 효용</b>과 <b>전유면적</b>을 가액에 반영하였다.`}
+            향·동·라인·평면은 동·호를 특정하지 않은 표준 세대 기준이므로 격차를 두지 않았고(1.000),
+            관리상태처럼 감칙 제10조의 실지조사로만 확정되는 사항은 반영하지 않았다.
+            본 금액은 해당 평형·층대의 <b>표준 세대 가액</b>이다.
           </div>
           <button class="btn ghost sm noprint" style="margin-top:8px" onclick="runLiveInvestigate(this)">실시간 정밀조사 — 이 단지만 지금 조회</button>
           <div id="liveBox" style="margin-top:6px"></div>
@@ -1942,7 +1957,7 @@ function detail(area,bi,purp,ltv){
           <div style="font-size:12.5px;color:var(--gray-700);margin-top:6px">
             두 값은 사례 선정·보정의 정상 변동범위 안에 있으며 어느 쪽도 조작된 값이 아니다.
             ${isConv?`분양전환 협의·이의신청 시에는 입주민 유리 기준값과 그 근거(§2~4)를 함께 제시한다.`:""}
-            ${!c.hasT?`다만 본건은 대상 단지 실거래가 없는 추정이므로, 확정에는 감정평가법인의 평가가 필요하다.`:""}
+            ${!c.hasT?`본건은 대상 단지 실거래가 없어 인근 사례로 산정한 값이며, 이 방식의 실측 오차는 아래에 적는다.`:""}
           </div>
         </div></div>
     </div>
@@ -1986,8 +2001,8 @@ function openReport(area,bi,purp,ltv){
     </div>
     ${docCover({title, c, purp, lease:isConv?opt.lease:"", baseDate:TODAY(), result:r,
       extraRows:`<tr><th>대상 전유부분</th><td>공동주택(아파트) 전용 <b>${area.toFixed(2)}㎡</b>
-          (${Math.round(area/3.3058)}평) · ${BANDS[bi][0]} <b>${bandLabel(bf[bi])}</b> 중 표준층 기준
-          ${c.yr?` · ${c.yr}년 준공(경과 ${new Date().getFullYear()-Number(c.yr)}년)`:""}${c.maxfl?` · 최고 ${c.maxfl}층`:""}</td></tr>
+          (${Math.round(area/3.3058)}평) · ${BANDS[bi][0]} ${bf[bi]&&bf[bi][1]?`<b>${bandLabel(bf[bi])}</b> 중 표준층 기준`:"기준 (최고층 미확인)"}
+          ${c.yr?` · ${c.yr}년 준공(경과 ${new Date().getFullYear()-Number(c.yr)}년)`:""}${TOPFL(c)?` · 최고 ${TOPFL(c)}층`:""}</td></tr>
         <tr><th>비고</th><td style="color:#555">실제 동·호수는 세대별 배치에 따라 층·라인이 달라 개별 확인이
           필요하다. 이 표는 같은 평형·층대에 속하는 전 세대에 공통 적용되는 산정 기준을 표시한다.</td></tr>`})}
     ${reportBody}
@@ -2043,7 +2058,7 @@ function openCombinedReport(purp,ltv){
       extraRows:`<tr><th>대상평형</th><td>전용 ${c.areas.map(a=>a.a.toFixed(2)+"㎡").join(" · ")}
           ${c.hasT&&!(c.promo&&c.areaSrc)?"(실거래로 확인된 평형)":c.areaSrc==="presale"?"(이 단지 분양권 전매로 거래된 평형)":c.areaSrc?"(건축물대장·공시가격 공부로 확인된 평형)"
             :'<span style="color:#a8332b">(인근 단지 구성에서 차용 — 대상 단지 실측 아님)</span>'}</td></tr>
-        ${c.yr?`<tr><th>준공</th><td>${c.yr}년${c.maxfl?` · 최고 ${c.maxfl}층`:""}</td></tr>`:""}`})}
+        ${c.yr?`<tr><th>준공</th><td>${c.yr}년${TOPFL(c)?` · 최고 ${TOPFL(c)}층`:""}</td></tr>`:""}`})}
     <div class="sect" style="margin-top:0">${gradeBlock(c)}</div>
 
     <div class="why"><div class="why-h"><span class="n">1</span>적용 방법 · 법적 근거</div>
