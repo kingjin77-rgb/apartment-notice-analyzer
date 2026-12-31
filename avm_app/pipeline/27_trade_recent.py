@@ -153,9 +153,17 @@ def mad_keep(rows, val):
 
 txt = io.open(os.path.join(_APP, "data.js"), encoding="utf-8").read()
 data = json.loads(re.search(r"const COMPLEX_DATA = (\[.*\]);", txt, re.S).group(1))
+# 실거래 신고 지번은 '산11-244', 앱 주소는 '11-244'처럼 '산'만 다른 경우가 있다 — 필지 대조는 '산'을 떼고 한다
+nosan = lambda l: l.replace("|산", "|") if l else l
+# 이름 끝의 '(320)' '(55-25)' 같은 지번 꼬리표는 같은 이름의 다른 단지를 가르는 표시다 — norm()이 괄호를 떼므로
+# 지번이 다른 기록을 이름으로 이을 때는 꼬리표가 붙은 이름을 쓰지 않는다(천호동 다성이즈빌(320) ≠ 다성이즈빌아파트(55-25))
+JTAG = re.compile(r"\(\s*산?\d[\d\-]*\s*\)")
+def by_name(rk, dong, nm):
+    bn = byname.get((rk, dong, norm(nm)), [])
+    return [] if JTAG.search(nm) or any(JTAG.search(c.get("nm") or "") for c in bn) else bn
 bylot, byname = collections.defaultdict(list), collections.defaultdict(list)
 for c in data:
-    l = lot(c.get("addr"))
+    l = nosan(lot(c.get("addr")))
     if l:
         bylot[l].append(c)
         byname[(reg_key(c["addr"]), l.split("|")[0], norm(c.get("nm")))].append(c)
@@ -264,21 +272,31 @@ for code, months in raw.items():
             if r[0]: grp[(r[0].split()[-1], r[2])].append([ym] + r)
     perlot = collections.Counter()               # 한 지번에 단지명이 몇 개 신고됐나
     for (dong, nm), rows in grp.items():
-        for jb in {r[2] for r in rows}: perlot[f"{dong}|{jb}"] += 1
+        for jb in {r[2] for r in rows}: perlot[nosan(f"{dong}|{jb}")] += 1
     for (dong, nm), rows in grp.items():
         xs_eval(rk, rows)
         e = build(rk, rows)
         if not e: stat["거래 3건 미만 단지"] += 1; continue
         e.insert(8, nm)       # [.., 최근계약, 신고 단지명, 단지 단가에 쓴 개월수]
-        lots = [f"{dong}|{jb}" for jb in {r[2] for r in rows}]
+        lots = {nosan(f"{dong}|{jb}") for jb in {r[2] for r in rows}}
         cand = [c for l in lots for c in bylot.get(l, ()) if reg_key(c["addr"]) == rk]
-        hit = [c for c in cand if c.get("hasT") and (c["nm"] == nm or norm(c["nm"]) == norm(nm) or perlot[lot(c["addr"])] == 1)]
+        hit = [c for c in cand if c.get("hasT") and (c["nm"] == nm or norm(c["nm"]) == norm(nm) or perlot[nosan(lot(c["addr"]))] == 1)]
+        if not hit and len(norm(nm)) >= 4:
+            # 지번이 다른 실거래 기록(지적확정으로 지번이 바뀐 신축 등): 같은 지역·같은 동에 그 이름이 한 필지뿐일 때만 잇는다
+            bn = by_name(rk, dong, nm)
+            if len({lot(c["addr"]) for c in bn}) == 1: hit = [c for c in bn if c.get("hasT")]
         if not hit and not any(c.get("hasT") for c in cand):
-            # 거래 0건 기록 — 단지명이 일치할 때만 자체 실거래 단지로 올린다(같은 지번의 다른 단지 거래를 붙이지 않는다).
+            # 거래 0건 기록 — 단지명이 일치하면 자체 실거래 단지로 올린다.
+            # 이름이 달라도 그 필지에 신고된 단지명이 하나뿐이고 앱 기록도 하나뿐이면 같은 단지다
+            # ('지오베르크' ↔ '용산지오베르크', '현대' ↔ '제기현대' — K-APT는 동이름을 붙여 적는다).
             # 지번이 다르면(신축: 사업 전 대표지번으로 신고) 같은 지역·같은 동에 그 이름이 1곳일 때만.
             z = [c for c in cand if norm(c["nm"]) == norm(nm)]
+            if not z and len(cand) == 1 and all(perlot[l] == 1 for l in lots):
+                # 준공년이 3년 이상 다르면 같은 필지의 다른 단지다(예: 2004년 준공 기록 ↔ 2016년 준공 거래)
+                ys, cy = [r[8] for r in rows if r[8]], str(cand[0].get("yr") or "")
+                if not (ys and cy.isdigit()) or abs(int(statistics.mode(ys)) - int(cy)) <= 2: z = cand
             if not z and len(norm(nm)) >= 4:
-                bn = byname.get((rk, dong, norm(nm)), [])
+                bn = by_name(rk, dong, nm)
                 # 그 이름에 실거래 기록이 이미 있으면 올리지 않는다(같은 단지의 실거래 기록이 따로 있다)
                 if len({lot(c["addr"]) for c in bn}) == 1 and not any(c.get("hasT") for c in bn): z = bn
             # 자체 실거래 단지로 올린다(색인값 11번째 = 건축년도. 앱은 hasT가 아닌 기록에 c 색인이 있으면 승격으로 본다).
